@@ -27,6 +27,13 @@ extern char** __build_argv(char* input, int* argc);
 extern void __cosmos_serial_init(void);
 extern void __cosmos_serial_write(const char* message);
 extern void __cosmos_serial_write_hex_u64(uint64_t value);
+
+/* SMP bootstrap interface. Every function used by kmain.c must have a
+ * prototype: C99 forbids implicit declarations and Clang treats them as errors.
+ * These functions are provided by Bootstrap/smp.c. */
 extern void __cosmos_smp_start(void);
 extern uint32_t __cosmos_smp_discovered_count(void);
+extern uint32_t __cosmos_smp_bsp_index(void);
+extern uint32_t __cosmos_smp_cpu_started(uint32_t cpu_index);
+
 #endif

@@ -484,3 +484,7 @@ disk-audio.img
 *.img
 *.raw
 *.qcow2
+
+# Cosmos generated patcher backups (commit hygiene 0.0.113)
+*.bak
+*.bak.*

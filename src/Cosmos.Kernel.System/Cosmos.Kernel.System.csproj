@@ -2,8 +2,10 @@
   <PropertyGroup>
     <!-- Multi-arch package: built for both x64 and arm64 -->
     <IsMultiArchPackage>true</IsMultiArchPackage>
-    <!-- Unsafe code is contained in Cosmos.Kernel.Core. -->
-    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+    <!-- SmpGsDiagnostics uses LibraryImport source generation, which requires
+         /unsafe even when the public diagnostic surface contains no pointers.
+         Keep privileged native memory operations in Cosmos.Kernel.Core. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
 
     <!-- Public surface tracked in PublicAPI.Shipped/Unshipped.txt (see Directory.Build.props) -->
     <CosmosTrackPublicApi>true</CosmosTrackPublicApi>
@@ -92,4 +94,31 @@
       <_Parameter1>Cosmos.Kernel.Tests.Audio</_Parameter1>
     </AssemblyAttribute>
   </ItemGroup>
+  <Target Name="CosmosSmpDescriptorApi99" BeforeTargets="CoreCompile">
+    <Exec Command="powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)..\..\tools\EnsureSmpDescriptorApi99.ps1&quot;" />
+  </Target>
+  <Target Name="CosmosSmpTssApi100" BeforeTargets="CoreCompile" DependsOnTargets="CosmosSmpDescriptorApi99">
+    <Exec Command="powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)..\..\tools\EnsureSmpTssApi100.ps1&quot;" />
+  </Target>
+  <Target Name="CosmosSmpIstApi103" BeforeTargets="CoreCompile" DependsOnTargets="CosmosSmpTssApi100">
+    <Exec Command="powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)..\..\tools\EnsureSmpIstApi103.ps1&quot;" />
+  </Target>
+  <Target Name="CosmosSmpBreakpointApi104" BeforeTargets="CoreCompile" DependsOnTargets="CosmosSmpIstApi103">
+    <Exec Command="powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)..\..\tools\EnsureSmpBreakpointApi104.ps1&quot;" />
+  </Target>
+  <Target Name="CosmosSmpExceptionFrameApi105" BeforeTargets="CoreCompile" DependsOnTargets="CosmosSmpBreakpointApi104">
+    <Exec Command="powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)..\..\tools\EnsureSmpExceptionFrameApi105.ps1&quot;" />
+  </Target>
+  <Target Name="CosmosSmpExceptionRecordApi107" BeforeTargets="CoreCompile" DependsOnTargets="CosmosSmpExceptionFrameApi105">
+    <Exec Command="powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)..\..\tools\EnsureSmpExceptionRecordApi107.ps1&quot;" />
+  </Target>
+  <Target Name="CosmosSmpManagedPreflightApi108" BeforeTargets="CoreCompile" DependsOnTargets="CosmosSmpExceptionRecordApi107">
+    <Exec Command="powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)..\..\tools\EnsureSmpManagedPreflightApi108.ps1&quot;" />
+  </Target>
+  <Target Name="CosmosSmpThreadContextApi109" BeforeTargets="CoreCompile" DependsOnTargets="CosmosSmpManagedPreflightApi108">
+    <Exec Command="powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)..\..\tools\EnsureSmpThreadContextApi109.ps1&quot;" />
+  </Target>
+  <Target Name="CosmosSmpParkContextApi110" BeforeTargets="CoreCompile" DependsOnTargets="CosmosSmpThreadContextApi109">
+    <Exec Command="powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)..\..\tools\EnsureSmpParkContextApi110.ps1&quot;" />
+  </Target>
 </Project>

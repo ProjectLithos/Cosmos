@@ -1,0 +1,1 @@
+Cosmos 0.0.92: startup repair; run supplied RepairCosmos-0-0-92.bat once to extract the correct UpdateAndRun launcher and GS preflight before UpdateAndRun. All prior files cumulative. Do not commit without QEMU smpgs PASS.

@@ -1473,3 +1473,36 @@ static Cosmos.Kernel.System.Diagnostics.SmpHardwareDiagnostics.NativeHeapCollect
 static Cosmos.Kernel.System.Diagnostics.SmpHardwareDiagnostics.NativeHeapAllocations(uint cpuIndex) -> ulong
 static Cosmos.Kernel.System.Diagnostics.SmpHardwareDiagnostics.NativeHeapReclamations(uint cpuIndex) -> ulong
 static Cosmos.Kernel.System.Diagnostics.SmpHardwareDiagnostics.NativeHeapLive(uint cpuIndex) -> uint
+Cosmos.Kernel.System.Diagnostics.SmpGsDiagnostics
+static Cosmos.Kernel.System.Diagnostics.SmpGsDiagnostics.Status(uint logicalCpu) -> uint
+static Cosmos.Kernel.System.Diagnostics.SmpGsDiagnostics.HasDescriptorSnapshot(uint cpu) -> bool
+static Cosmos.Kernel.System.Diagnostics.SmpGsDiagnostics.GdtBase(uint cpu) -> ulong
+static Cosmos.Kernel.System.Diagnostics.SmpGsDiagnostics.GdtLimit(uint cpu) -> uint
+static Cosmos.Kernel.System.Diagnostics.SmpGsDiagnostics.TaskRegister(uint cpu) -> uint
+static Cosmos.Kernel.System.Diagnostics.SmpGsDiagnostics.InitialStackPointer(uint cpu) -> ulong
+static Cosmos.Kernel.System.Diagnostics.SmpGsDiagnostics.TssStatus(uint cpu) -> uint
+static Cosmos.Kernel.System.Diagnostics.SmpGsDiagnostics.TssSelector(uint cpu) -> uint
+static Cosmos.Kernel.System.Diagnostics.SmpGsDiagnostics.TssGdtBase(uint cpu) -> ulong
+static Cosmos.Kernel.System.Diagnostics.SmpGsDiagnostics.IstStackTop(uint cpu, uint slot) -> ulong
+static Cosmos.Kernel.System.Diagnostics.SmpGsDiagnostics.SoftwareInterruptRsp103(uint apicId) -> ulong
+static Cosmos.Kernel.System.Diagnostics.SmpGsDiagnostics.TestIstTop103(uint cpu) -> ulong
+static Cosmos.Kernel.System.Diagnostics.SmpGsDiagnostics.BreakpointIstTop104(uint cpu) -> ulong
+static Cosmos.Kernel.System.Diagnostics.SmpGsDiagnostics.BreakpointRsp104(uint apic) -> ulong
+static Cosmos.Kernel.System.Diagnostics.SmpGsDiagnostics.BreakpointCount104(uint apic) -> ulong
+static Cosmos.Kernel.System.Diagnostics.SmpGsDiagnostics.ArmBreakpointProbe104(bool enabled) -> bool
+static Cosmos.Kernel.System.Diagnostics.SmpGsDiagnostics.BreakpointFrameRip105(uint apic) -> ulong
+static Cosmos.Kernel.System.Diagnostics.SmpGsDiagnostics.BreakpointFrameCs105(uint apic) -> ulong
+static Cosmos.Kernel.System.Diagnostics.SmpGsDiagnostics.BreakpointFrameFlags105(uint apic) -> ulong
+static Cosmos.Kernel.System.Diagnostics.SmpGsDiagnostics.BreakpointFramePreviousRsp105(uint apic) -> ulong
+static Cosmos.Kernel.System.Diagnostics.SmpGsDiagnostics.BreakpointVector107(uint apic) -> ulong
+static Cosmos.Kernel.System.Diagnostics.SmpGsDiagnostics.BreakpointError107(uint apic) -> ulong
+static Cosmos.Kernel.System.Diagnostics.SmpGsDiagnostics.ManagedHandoffPreflight108(uint logical) -> uint
+static Cosmos.Kernel.System.Diagnostics.SmpGsDiagnostics.ManagedApEntryAllowed108(uint logical) -> bool
+static Cosmos.Kernel.System.Diagnostics.SmpGsDiagnostics.ApThreadContextState109(uint logical) -> uint
+static Cosmos.Kernel.System.Diagnostics.SmpGsDiagnostics.ApThreadStack109(uint logical) -> ulong
+static Cosmos.Kernel.System.Diagnostics.SmpGsDiagnostics.ApThreadGs109(uint logical) -> ulong
+static Cosmos.Kernel.System.Diagnostics.SmpGsDiagnostics.ApThreadApic109(uint logical) -> uint
+static Cosmos.Kernel.System.Diagnostics.SmpGsDiagnostics.ParkEntered110(uint logical) -> ulong
+static Cosmos.Kernel.System.Diagnostics.SmpGsDiagnostics.ParkExited110(uint logical) -> ulong
+static Cosmos.Kernel.System.Diagnostics.SmpGsDiagnostics.ParkStack110(uint logical) -> ulong
+static Cosmos.Kernel.System.Diagnostics.SmpGsDiagnostics.ParkState110(uint logical) -> uint

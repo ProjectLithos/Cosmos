@@ -1,4 +1,9 @@
 #include <stdint.h>
+extern uint32_t __cosmos_runtime_ap_park_enter110(uint32_t source, uint64_t epoch);
+extern uint32_t __cosmos_runtime_ap_park_exit110(uint32_t source, uint64_t epoch);
+extern uint32_t __cosmos_runtime_ap_prepare_thread_context109(uint32_t source);
+extern uint32_t __cosmos_runtime_ap_handoff_preflight(uint32_t limine_index);
+extern uint32_t __cosmos_runtime_install_ap_gs(uint32_t limine_index);
 
 /*
  * First-stage x86-64 application-processor execution.
@@ -190,6 +195,52 @@ static uint32_t s_ipi_ready[COSMOS_SMP_MAX_CPUS];
 static uint32_t s_softirq_enable_requested;
 static uint32_t s_softirq_ready[COSMOS_SMP_MAX_CPUS];
 uint64_t s_softirq_received;
+/* COSMOS_IST_LIVE103 */
+uint64_t s_softirq_rsp_by_apic103[256];
+/* COSMOS_BP_LIVE104 */
+/* Set only by the BSP during an explicit diagnostic. Never enables IF. */
+#define COSMOS_SMP_BP_VECTOR104 3u
+uint32_t s_bp_probe_enabled104; /* referenced by file-scope assembly: stable ELF symbol */
+uint64_t s_bp_rsp104[256];
+uint64_t s_bp_count104[256];
+/* COSMOS_EXCEPTION_FRAME105 */
+/* Written by the actual #BP handler; indexed by the executing APIC ID. */
+uint64_t s_bp_frame_rip105[256];
+uint64_t s_bp_frame_cs105[256];
+uint64_t s_bp_frame_flags105[256];
+uint64_t s_bp_frame_previous_rsp105[256];
+/* COSMOS_EXCEPTION_RECORD107 */
+/* Vector 3 has NO processor-pushed error code. The zero below is an
+ * explicitly synthesized normalization value, not a value read from a CPU frame.
+ * These records are diagnostic-only until a full exception dispatcher exists. */
+uint64_t s_bp_frame_vector107[256];
+uint64_t s_bp_frame_error107[256];
+uint64_t __cosmos_smp_bp_vector107(uint32_t apic)
+{ return apic < 256u ? __atomic_load_n(&s_bp_frame_vector107[apic], __ATOMIC_ACQUIRE) : 0u; }
+uint64_t __cosmos_smp_bp_error107(uint32_t apic)
+{ return apic < 256u ? __atomic_load_n(&s_bp_frame_error107[apic], __ATOMIC_ACQUIRE) : UINT64_MAX; }
+uint64_t __cosmos_smp_bp_frame_rip105(uint32_t apic)
+{ return apic < 256u ? __atomic_load_n(&s_bp_frame_rip105[apic], __ATOMIC_ACQUIRE) : 0u; }
+uint64_t __cosmos_smp_bp_frame_cs105(uint32_t apic)
+{ return apic < 256u ? __atomic_load_n(&s_bp_frame_cs105[apic], __ATOMIC_ACQUIRE) : 0u; }
+uint64_t __cosmos_smp_bp_frame_flags105(uint32_t apic)
+{ return apic < 256u ? __atomic_load_n(&s_bp_frame_flags105[apic], __ATOMIC_ACQUIRE) : 0u; }
+uint64_t __cosmos_smp_bp_frame_previous_rsp105(uint32_t apic)
+{ return apic < 256u ? __atomic_load_n(&s_bp_frame_previous_rsp105[apic], __ATOMIC_ACQUIRE) : 0u; }
+uint32_t __cosmos_smp_bp_arm104(uint32_t enabled)
+{
+    if (enabled > 1u) return 0u;
+    __atomic_store_n(&s_bp_probe_enabled104, enabled, __ATOMIC_RELEASE);
+    return 1u;
+}
+uint64_t __cosmos_smp_bp_rsp104(uint32_t apic)
+{ return apic < 256u ? __atomic_load_n(&s_bp_rsp104[apic], __ATOMIC_ACQUIRE) : 0u; }
+uint64_t __cosmos_smp_bp_count104(uint32_t apic)
+{ return apic < 256u ? __atomic_load_n(&s_bp_count104[apic], __ATOMIC_ACQUIRE) : 0u; }
+extern uint64_t __cosmos_ap_tss_ist6_top104(uint32_t cpu);
+extern void cosmos_smp_breakpoint_handler104(void);
+uint64_t __cosmos_smp_softirq_rsp103(uint32_t apic)
+{ return apic < 256u ? __atomic_load_n(&s_softirq_rsp_by_apic103[apic], __ATOMIC_ACQUIRE) : 0u; }
 /* These two counters are also referenced from the file-scope assembly IPI
  * handler below. They require externally visible ELF symbol names: with
  * internal linkage, Clang may rename or remove their original spellings,
@@ -239,9 +290,77 @@ __asm__(
     ".global cosmos_smp_softirq_handler\n"
     ".type cosmos_smp_softirq_handler,@function\n"
     "cosmos_smp_softirq_handler:\n"
-    "lock incq s_softirq_received(%rip)\n"
+    /* Save all registers changed by CPUID; interrupt return frame stays on IST5. */
+    "pushq %rax\n"
+    "pushq %rbx\n"
+    "pushq %rcx\n"
+    "pushq %rdx\n"
+    "pushq %r8\n"
+    "leaq 40(%rsp), %r8\n"
+    "movl $1, %eax\n"
+    "xorl %ecx, %ecx\n"
+    "cpuid\n"
+    "shrl $24, %ebx\n"
+    "cmpl $255, %ebx\n"
+    "ja 9f\n"
+    "leaq s_softirq_rsp_by_apic103(%rip), %rax\n"
+    "movq %r8, (%rax,%rbx,8)\n"
+    "9:\n"
+    /* Execute #BP only when the BSP arms the explicit diagnostic. */
+    "cmpl $0, s_bp_probe_enabled104(%rip)\n"
+    "je 8f\n"
+    "int3\n"
+    "8:\n"    "lock incq s_softirq_received(%rip)\n"
+    "popq %r8\n"
+    "popq %rdx\n"
+    "popq %rcx\n"
+    "popq %rbx\n"
+    "popq %rax\n"
     "iretq\n"
-    ".global cosmos_smp_ipi_handler\n"
+    /* A real x86 breakpoint exception, nested from the F2 IST5 handler. */
+    ".global cosmos_smp_breakpoint_handler104\n"
+    ".type cosmos_smp_breakpoint_handler104,@function\n"
+    "cosmos_smp_breakpoint_handler104:\n"
+    "pushq %rax\n"
+    "pushq %rbx\n"
+    "pushq %rcx\n"
+    "pushq %rdx\n"
+    "pushq %r8\n"
+    "leaq 40(%rsp), %r8\n"
+    "movl $1, %eax\n"
+    "xorl %ecx, %ecx\n"
+    "cpuid\n"
+    "shrl $24, %ebx\n"
+    "cmpl $255, %ebx\n"
+    "ja 7f\n"
+    "leaq s_bp_rsp104(%rip), %rax\n"
+    "movq %r8, (%rax,%rbx,8)\n"
+    /* r8 points to the CPU-pushed frame, before our five saved registers.
+       IST delivery pushes RIP, CS, RFLAGS, previous RSP, previous SS. */
+    "leaq s_bp_frame_rip105(%rip), %rax\n"
+    "movq 0(%r8), %rdx\n"
+    "movq %rdx, (%rax,%rbx,8)\n"
+    "leaq s_bp_frame_cs105(%rip), %rax\n"
+    "movq 8(%r8), %rdx\n"
+    "movq %rdx, (%rax,%rbx,8)\n"
+    "leaq s_bp_frame_flags105(%rip), %rax\n"
+    "movq 16(%r8), %rdx\n"
+    "movq %rdx, (%rax,%rbx,8)\n"
+    "leaq s_bp_frame_previous_rsp105(%rip), %rax\n"
+    "movq 24(%r8), %rdx\n"
+    "movq %rdx, (%rax,%rbx,8)\n"    /* #BP has no hardware error code; synthesize zero for the record. */
+    "leaq s_bp_frame_vector107(%rip), %rax\n"
+    "movq $3, (%rax,%rbx,8)\n"
+    "leaq s_bp_frame_error107(%rip), %rax\n"
+    "movq $0, (%rax,%rbx,8)\n"    "leaq s_bp_count104(%rip), %rax\n"
+    "lock incq (%rax,%rbx,8)\n"
+    "7:\n"
+    "popq %r8\n"
+    "popq %rdx\n"
+    "popq %rcx\n"
+    "popq %rbx\n"
+    "popq %rax\n"
+    "iretq\n"    ".global cosmos_smp_ipi_handler\n"
     ".type cosmos_smp_ipi_handler,@function\n"
     "cosmos_smp_ipi_handler:\n"
     "pushq %rax\n"
@@ -414,6 +533,24 @@ static void cosmos_set_idt_gate(struct cosmos_idt_gate *gate,
     gate->offset_high = (uint32_t)(address >> 32);
     gate->zero = 0;
 }
+/* COSMOS_AP_TSS100_INTEGRATED */
+extern void __cosmos_ap_tss_install100(uint32_t cpu);
+extern uint32_t __cosmos_ap_tss_status100(uint32_t cpu);
+/* Exception IST slots: 1=double fault; 2=NMI; 3=machine check; 4=page fault.
+ * The native fatal handler halts on unexpected vectors; no managed exception
+ * handling is attempted on APs. */
+static void cosmos_ap_apply_ist100(uint32_t cpu)
+{
+#if defined(__x86_64__)
+    if (cpu >= COSMOS_SMP_MAX_CPUS || __cosmos_ap_tss_status100(cpu) != 1u) return;
+    s_ap_test_idt[cpu][8u].ist = 1u;
+    s_ap_test_idt[cpu][2u].ist = 2u;
+    s_ap_test_idt[cpu][18u].ist = 3u;
+    s_ap_test_idt[cpu][14u].ist = 4u;
+#else
+    (void)cpu;
+#endif
+}
 /* Installs a complete IDT but keeps IF clear; the only invoked vector is
  * the explicit INT F2 self-test. No APIC MMIO/MSR changes are required. */
 static void cosmos_arm_ap_software_interrupt(uint32_t index)
@@ -432,8 +569,16 @@ static void cosmos_arm_ap_software_interrupt(uint32_t index)
         cosmos_set_idt_gate(&s_ap_test_idt[index][i],
                             (uintptr_t)cosmos_smp_ipi_fatal_handler, selector);
     cosmos_set_idt_gate(&s_ap_test_idt[index][COSMOS_SMP_SOFT_VECTOR],
-                        (uintptr_t)cosmos_smp_softirq_handler, selector);
-    struct cosmos_ipi_idtr idtr = {
+                        (uintptr_t)cosmos_smp_softirq_handler, selector);    /* F2 is opt-in, with its own stack, never a production exception. */
+    s_ap_test_idt[index][COSMOS_SMP_SOFT_VECTOR].ist =
+        __cosmos_ap_tss_status100(index) == 1u ? 5u : 0u;
+
+    cosmos_ap_apply_ist100(index);
+    /* Dedicated #BP gate only: no change to normal interrupt-enable state. */
+    cosmos_set_idt_gate(&s_ap_test_idt[index][COSMOS_SMP_BP_VECTOR104],
+                        (uintptr_t)cosmos_smp_breakpoint_handler104, selector);
+    s_ap_test_idt[index][COSMOS_SMP_BP_VECTOR104].ist =
+        __cosmos_ap_tss_status100(index) == 1u ? 6u : 0u;    struct cosmos_ipi_idtr idtr = {
         (uint16_t)(sizeof(s_ap_test_idt[index]) - 1u),
         (uint64_t)(uintptr_t)&s_ap_test_idt[index][0]
     };
@@ -465,10 +610,18 @@ static void cosmos_arm_ap_ipi(uint32_t index)
     cosmos_set_idt_gate(&s_ap_test_idt[index][COSMOS_SMP_TEST_VECTOR],
                         (uintptr_t)cosmos_smp_ipi_handler, selector);
     cosmos_set_idt_gate(&s_ap_test_idt[index][COSMOS_SMP_SOFT_VECTOR],
-                        (uintptr_t)cosmos_smp_softirq_handler, selector);
+                        (uintptr_t)cosmos_smp_softirq_handler, selector);    /* F2 is opt-in, with its own stack, never a production exception. */
+    s_ap_test_idt[index][COSMOS_SMP_SOFT_VECTOR].ist =
+        __cosmos_ap_tss_status100(index) == 1u ? 5u : 0u;
+
     cosmos_set_idt_gate(&s_ap_test_idt[index][spurious_vector],
                         (uintptr_t)cosmos_smp_ipi_spurious_handler, selector);
-    struct cosmos_ipi_idtr idtr = {
+    cosmos_ap_apply_ist100(index);
+    /* Dedicated #BP gate only: no change to normal interrupt-enable state. */
+    cosmos_set_idt_gate(&s_ap_test_idt[index][COSMOS_SMP_BP_VECTOR104],
+                        (uintptr_t)cosmos_smp_breakpoint_handler104, selector);
+    s_ap_test_idt[index][COSMOS_SMP_BP_VECTOR104].ist =
+        __cosmos_ap_tss_status100(index) == 1u ? 6u : 0u;    struct cosmos_ipi_idtr idtr = {
         (uint16_t)(sizeof(s_ap_test_idt[index]) - 1u),
         (uint64_t)(uintptr_t)&s_ap_test_idt[index][0]
     };
@@ -499,6 +652,43 @@ struct cosmos_idtr_register {
 } __attribute__((packed));
 #endif
 
+/* COSMOS_AP_DESCRIPTOR_SNAPSHOT_99 */
+/* Read-only AP startup audit. Never loads a GDT, TR, or TSS and never changes IF. */
+static uint32_t s_ap_descriptor_snapshot[ COSMOS_SMP_MAX_CPUS ];
+static uint64_t s_ap_gdtr_base[ COSMOS_SMP_MAX_CPUS ];
+static uint32_t s_ap_gdtr_limit[ COSMOS_SMP_MAX_CPUS ];
+static uint32_t s_ap_tr_selector[ COSMOS_SMP_MAX_CPUS ];
+static uint64_t s_ap_initial_rsp[ COSMOS_SMP_MAX_CPUS ];
+#if defined(__x86_64__)
+struct cosmos_ap_gdtr99 { uint16_t limit; uint64_t base; } __attribute__((packed));
+#endif
+static void cosmos_capture_ap_descriptors99(uint32_t index)
+{
+    if (index >= COSMOS_SMP_MAX_CPUS) return;
+#if defined(__x86_64__)
+    struct cosmos_ap_gdtr99 gdtr = { 0u, 0u };
+    uint16_t tr = 0u;
+    uintptr_t rsp = 0u;
+    __asm__ __volatile__("sgdt %0" : "=m"(gdtr));
+    __asm__ __volatile__("str %0" : "=r"(tr));
+    __asm__ __volatile__("movq %%rsp, %0" : "=r"(rsp));
+    __atomic_store_n(&s_ap_gdtr_base[index], gdtr.base, __ATOMIC_RELAXED);
+    __atomic_store_n(&s_ap_gdtr_limit[index], (uint32_t)gdtr.limit, __ATOMIC_RELAXED);
+    __atomic_store_n(&s_ap_tr_selector[index], (uint32_t)tr, __ATOMIC_RELAXED);
+    __atomic_store_n(&s_ap_initial_rsp[index], (uint64_t)rsp, __ATOMIC_RELAXED);
+#endif
+    __atomic_store_n(&s_ap_descriptor_snapshot[index], 1u, __ATOMIC_RELEASE);
+}
+uint32_t __cosmos_smp_ap_descriptor_snapshot(uint32_t i)
+{ return i < COSMOS_SMP_MAX_CPUS ? __atomic_load_n(&s_ap_descriptor_snapshot[i], __ATOMIC_ACQUIRE) : 0u; }
+uint64_t __cosmos_smp_ap_gdtr_base(uint32_t i)
+{ return i < COSMOS_SMP_MAX_CPUS && __cosmos_smp_ap_descriptor_snapshot(i) ? __atomic_load_n(&s_ap_gdtr_base[i], __ATOMIC_RELAXED) : 0u; }
+uint32_t __cosmos_smp_ap_gdtr_limit(uint32_t i)
+{ return i < COSMOS_SMP_MAX_CPUS && __cosmos_smp_ap_descriptor_snapshot(i) ? __atomic_load_n(&s_ap_gdtr_limit[i], __ATOMIC_RELAXED) : 0u; }
+uint32_t __cosmos_smp_ap_tr_selector(uint32_t i)
+{ return i < COSMOS_SMP_MAX_CPUS && __cosmos_smp_ap_descriptor_snapshot(i) ? __atomic_load_n(&s_ap_tr_selector[i], __ATOMIC_RELAXED) : 0u; }
+uint64_t __cosmos_smp_ap_initial_rsp(uint32_t i)
+{ return i < COSMOS_SMP_MAX_CPUS && __cosmos_smp_ap_descriptor_snapshot(i) ? __atomic_load_n(&s_ap_initial_rsp[i], __ATOMIC_RELAXED) : 0u; }
 static void cosmos_capture_interrupt_prerequisites(uint32_t index)
 {
     if (index >= COSMOS_SMP_MAX_CPUS) return;
@@ -572,7 +762,14 @@ static void cosmos_smp_ap_entry(struct limine_smp_cpu *cpu)
         for (;;) { cosmos_pause(); }
 
     _native_enable_simd();
+    __cosmos_ap_tss_install100(index);
+    /* Cosmos native AP bootstrap: provisional per-AP fault-catching IDT.
+     * IF stays disabled. No TSS/IST, managed AP or external IRQs. */
+#if defined(__x86_64__)
+    cosmos_arm_ap_software_interrupt(index);
+#endif
     cosmos_capture_interrupt_prerequisites(index);
+    cosmos_capture_ap_descriptors99(index);
     __atomic_store_n(&s_cpus[index].observed_lapic_id,
                      cosmos_current_apic_id(), __ATOMIC_RELEASE);
     __atomic_store_n(&s_cpus[index].started, 1u, __ATOMIC_RELEASE);
@@ -581,6 +778,9 @@ static void cosmos_smp_ap_entry(struct limine_smp_cpu *cpu)
     uint64_t observed_epoch = 0;
     for (;;)
     {
+        (void)__cosmos_runtime_install_ap_gs(index);
+        (void)__cosmos_runtime_ap_handoff_preflight(index);
+        (void)__cosmos_runtime_ap_prepare_thread_context109(index);
 #if defined(__x86_64__)
         /* Only an explicit in-kernel test requests AP interrupt activation. */
         if (__atomic_load_n(&s_ipi_enable_requested, __ATOMIC_ACQUIRE) != 0u
@@ -600,9 +800,14 @@ static void cosmos_smp_ap_entry(struct limine_smp_cpu *cpu)
             uint64_t finished_job = __atomic_load_n(&s_cpus[index].finished_epoch, __ATOMIC_ACQUIRE);
             if (prior_job == finished_job)
             {
+                uint32_t park110 = __cosmos_runtime_ap_park_enter110(index, park_epoch);
                 __atomic_store_n(&s_park_arrived[index], park_epoch, __ATOMIC_RELEASE);
                 while (__atomic_load_n(&s_park_requested, __ATOMIC_ACQUIRE) == park_epoch)
                     cosmos_pause();
+                if (park110 != 0u)
+                {
+                (void)__cosmos_runtime_ap_park_exit110(index, park_epoch);
+                }
                 continue;
             }
         }
