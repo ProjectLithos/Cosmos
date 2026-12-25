@@ -50,8 +50,8 @@ public class MaskedAddressTest
             {
                 var address = new MaskedAddress(0x12345678u);
 
-                // ReSharper disable once EqualExpressionComparison
-                bool actual = address == address;
+                var sameAddress = address;
+                bool actual = address == sameAddress;
 
                 Assert.That(actual, Is.True);
             }

@@ -54,9 +54,22 @@ def update_spinner(message):
         stop.set()
         thread.join()
         try:
-            sys.stdout.write('\r'+' '*width+'\r')
+            sys.stdout.write('\r'+' '*width+'\r'+('\033[0m' if 'NO_COLOR' not in os.environ else ''))
             sys.stdout.flush()
         except (OSError,ValueError): pass
+
+
+def command_label(args):
+    name = Path(args[0]).name
+    label = ' '.join([name, *args[1:2]])
+    project = next((Path(a).stem for a in args if a.endswith('.csproj')), None)
+    if project: label += ' ' + project
+    if name == 'git' and len(args) > 2: label += ' ' + args[2]
+    arch = next((a.split('=',1)[1] for a in args if a.startswith('-p:CosmosArch=')), None)
+    if arch: label += ' (' + arch + ')'
+    if name == 'dotnet' and args[1:2] == ['publish'] and project == 'DevKernel':
+        return 'Building DevKernel and creating ISO'
+    return label
 
 
 def run_gitcommand(root, lock):
@@ -84,12 +97,13 @@ def run_gitcommand(root, lock):
     # force, commit, deletion, shell evaluation or paths outside source roots.
     add_pattern = re.compile(r'^git add --intent-to-add -- (?:"([A-Za-z0-9_ ./+-]+)"|([A-Za-z0-9_./+-]+))$')
     source_roots = {'src','examples','tests','docs'}
+    command_tools = {'tools/Gen3CommandDisk/command_disk.py', 'tools/Gen3CommandDisk/test_command_disk.py', 'tools/Gen3CommandDisk/Prepare-CommandDisk.ps1'}
     source_extensions = {'.cs','.csproj','.fs','.fsproj','.vb','.vbproj','.c','.cc','.cpp','.h','.hpp','.s','.asm','.props','.targets','.slnx','.xml','.json','.md','.txt','.sh','.ps1','.bat','.cmd','.yml','.yaml','.config'}
     def validate_add_name(name):
         parts = name.split('/')
-        if len(parts)<2 or parts[0] not in source_roots or any(not part or part in ('.','..') or part.endswith((' ','.')) or part.lower() in {'bin','obj','artifacts','logs','.git'} or part.lower().startswith(('output-','.env')) for part in parts):
+        if len(parts)<2 or (parts[0] not in source_roots and name not in command_tools) or any(not part or part in ('.','..') or part.endswith((' ','.')) or part.lower() in {'bin','obj','artifacts','logs','.git'} or part.lower().startswith(('output-','.env')) for part in parts):
             raise ValueError(f'Not a maintained source path: {name}')
-        if parts[-1].lower() not in {'.editorconfig','nuget.empty._'} and (Path(parts[-1]).suffix.lower() not in source_extensions or parts[-1][0]=='.' or parts[-1].lower()=='global.json'):
+        if name not in command_tools and parts[-1].lower() not in {'.editorconfig','nuget.empty._'} and (Path(parts[-1]).suffix.lower() not in source_extensions or parts[-1][0]=='.' or parts[-1].lower()=='global.json'):
             raise ValueError(f'Not a maintained source file: {name}')
         return name
     def validate_add_file(name):
@@ -128,10 +142,12 @@ def run_gitcommand(root, lock):
         commands.append((number,line,['apply', *(['--check'] if check else []),'--',str(path)]))
     queue.rename(running)
     for number,line,args in commands:
-        log(f'gitcommand line {number}: {line}')
         if args[0] == '--literal-pathspecs':
             validate_add_file(args[-1])
-        result = subprocess.run([*git,*args])
+        with update_spinner(f'gitcommand line {number}: {line}'):
+            result = subprocess.run([*git,*args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
+        if sys.stdout.isatty(): log(f'gitcommand line {number}: {line}')
+        if result.stdout: print(result.stdout, end='', flush=True)
         if result.returncode:
             raise RuntimeError(f'gitcommand line {number} failed (exit {result.returncode}). Review gitcommand.running; requested action not started.')
     history = root/'artifacts/gitcommand-history'
@@ -166,7 +182,7 @@ def build_gen3(root, logs, iso):
     def run(args, capture=False):
         if args[0] == 'dotnet' and args[1] in ('build','pack','restore','publish'):
             args = [*args, '-p:ArtifactsPath='+str(artifacts)]
-        with logfile.open('a',encoding='utf-8') as f:
+        with update_spinner(command_label(args)), logfile.open('a',encoding='utf-8') as f:
             f.write('\n> '+repr(args)+'\n'); f.flush()
             if capture:
                 p = subprocess.run(args, cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -179,10 +195,12 @@ def build_gen3(root, logs, iso):
         patterns = ''.join('<package pattern='+quoteattr(x)+'/>' for x in ids)
         cfg.write_text('<?xml version="1.0" encoding="utf-8"?><configuration><packageSources><clear/><add key="local-packages" value='+quoteattr(str(path))+'/><add key="nuget.org" value="https://api.nuget.org/v3/index.json"/></packageSources><packageSourceMapping><clear/><packageSource key="local-packages">'+patterns+'</packageSource><packageSource key="nuget.org"><package pattern="*"/></packageSource></packageSourceMapping></configuration>',encoding='utf-8')
     def clear_local_cache():
-        for p in ids:
-            d=cache/p.lower()/version.lower()
-            if d.exists(): shutil.rmtree(d)
+        with update_spinner('Clearing local package cache'):
+            for p in ids:
+                d=cache/p.lower()/version.lower()
+                if d.exists(): shutil.rmtree(d)
     def project(p): return str(root/'src'/p/(p+'.csproj'))
+    @update_spinner("Verifying package inventory and host architecture")
     def check_packages(path):
         try:
             for p in ids:
@@ -264,10 +282,12 @@ def build_gen3(root, logs, iso):
         # Fingerprint maintained source and submodule revisions, not generated build output.
         h=hashlib.sha256(); h.update((version+'|'+sdk+'|'+','.join(tfms)+'|updater-v3-linux').encode())
         files=run(['git','ls-files','--cached','--others','--exclude-standard','--','src','Directory.Build.props','Directory.Build.targets','Directory.Packages.props','HostTaskArchitecture.targets','.gitmodules'],True).splitlines()
-        for name in sorted(set(files)):
-            path=root/name
-            if path.is_file() and not path.is_symlink(): h.update(name.encode()); h.update(hashlib.sha256(path.read_bytes()).digest())
+        with update_spinner('Hashing source files'):
+            for name in sorted(set(files)):
+                path=root/name
+                if path.is_file() and not path.is_symlink(): h.update(name.encode()); h.update(hashlib.sha256(path.read_bytes()).digest())
         h.update(run(['git','submodule','status','--recursive'],True).encode()); fingerprint=h.hexdigest()
+        @update_spinner("Hashing packages")
         def package_hashes(path): return {p:hashlib.sha256((path/f'{p}.{version}.nupkg').read_bytes()).hexdigest() for p in ids}
         valid=check_packages(feed)
         try: recorded=json.loads(stamp.read_text()); valid=valid and recorded=={'source':fingerprint,'packages':package_hashes(feed)}
@@ -364,9 +384,8 @@ def build_gen3(root, logs, iso):
             if not (sdk_imports/name).is_file(): raise RuntimeError(f'SDK restore did not extract {name} into {sdk_imports}; see {logfile}')
         log('SDK package and cached imports verified.','PASS')
         if iso.exists(): iso.replace(iso.with_suffix('.iso.previous'))
-        with update_spinner('Building DevKernel and creating ISO'):
-            run(['dotnet','publish',str(root/'examples/DevKernel/DevKernel.csproj'),'--no-restore','-c','Debug','-r','linux-x64','-p:CosmosArch=x64','-p:DefineConstants=ARCH_X64','-p:Platform=AnyCPU','-p:PlatformTarget=AnyCPU','-p:UseSharedCompilation=false','-m:1','-nr:false','--disable-build-servers','-o',str(iso.parent),'-bl:'+str(logs/'Update-Build.binlog')])
-            if not iso.is_file() or not iso.stat().st_size: raise RuntimeError(f'New ISO not found: {iso}')
+        run(['dotnet','publish',str(root/'examples/DevKernel/DevKernel.csproj'),'--no-restore','-c','Debug','-r','linux-x64','-p:CosmosArch=x64','-p:DefineConstants=ARCH_X64','-p:Platform=AnyCPU','-p:PlatformTarget=AnyCPU','-p:UseSharedCompilation=false','-m:1','-nr:false','--disable-build-servers','-o',str(iso.parent),'-bl:'+str(logs/'Update-Build.binlog')])
+        if not iso.is_file() or not iso.stat().st_size: raise RuntimeError(f'New ISO not found: {iso}')
         log(f'Build completed in {time.monotonic()-start:.1f}s. ISO: {iso}','PASS')
     finally:
         globalfile.write_bytes(original_global)
@@ -374,6 +393,16 @@ def build_gen3(root, logs, iso):
         else: cfg.write_bytes(original_cfg)
         if original_dev_cfg is None: dev_cfg.unlink(missing_ok=True)
         else: dev_cfg.write_bytes(original_dev_cfg)
+
+def build_external_commands(root):
+    import subprocess
+    manifest = root/'examples/HostTools/Gen3ElfBuilder/commands.json'
+    if not manifest.is_file():
+        return
+    log('Checking external ELF commands after OS build')
+    subprocess.run([sys.executable, str(root/'tools/Gen3CommandDisk/command_disk.py'), 'auto'], check=True)
+    log('External commands ready', 'PASS')
+
 
 def action(command):
     import subprocess
@@ -412,13 +441,27 @@ def action(command):
             raise ValueError('QEMU firmware bios-256k.bin not found. Repair the QEMU bundle or set QEMU_FIRMWARE_PATH to the directory containing it.')
         else:
             log('Using QEMU default firmware search path.', 'WARN')
+        # Run is launch-only: the successful build phase provisions and
+        # deploys the persistent command disk. Never invoke the compiler here.
+        command_disk = root/'Disks/Gen3-Commands.img'
+        if command_disk.parent.is_symlink() or command_disk.is_symlink() or not command_disk.is_file():
+            raise ValueError(f'Command disk missing or invalid: {command_disk}. Run ./update.sh build first.')
+        drive_disk = str(command_disk).replace(',', ',,')
+        disk_args = ['-device', 'ich9-ahci,id=gen3ahci', '-drive',
+                     f'file={drive_disk},if=none,id=gen3commands,format=raw',
+                     '-device', 'ide-hd,drive=gen3commands,bus=gen3ahci.0']
+        log(f'Persistent command disk: {command_disk}', 'PASS')
         log(f'Running {iso}')
-        subprocess.run([qemu, *firmware_args, '-M', 'q35', '-cpu', 'max', '-m', '1024', '-smp', str(os.cpu_count() or 1), '-cdrom', str(iso), '-boot', 'd', '-serial', 'file:' + str(logs / 'last-serial.log'), '-no-reboot', '-no-shutdown'], check=True)
+        with update_spinner('QEMU running'):
+            result = subprocess.run([qemu, *firmware_args, '-M', 'q35', '-cpu', 'max', '-m', '1024', '-smp', str(os.cpu_count() or 1), '-cdrom', str(iso), *disk_args, '-boot', 'd', '-serial', 'file:' + str(logs / 'last-serial.log'), '-no-reboot', '-no-shutdown'], check=False, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
+        if result.stdout: print(result.stdout, end='', flush=True)
+        result.check_returncode()
         log('QEMU exited successfully.', 'PASS')
         return
     project = root / 'examples/DevKernel/DevKernel.csproj'
     if not project.is_file(): raise ValueError(f'Gen3 project not found: {project}')
     build_gen3(root, logs, iso)
+    build_external_commands(root)
 
 
 def commit_gen3(message=None):
@@ -427,9 +470,13 @@ def commit_gen3(message=None):
     git_base = ['git', '-C', str(root), '-c', 'core.autocrlf=false',
                 '-c', 'rebase.updateRefs=false', '-c', 'rebase.autoStash=false']
     def git(*args):
-        return subprocess.check_output([*git_base, *args], text=True, encoding='utf-8', errors='replace').rstrip('\n')
+        with update_spinner('git ' + args[0]):
+            return subprocess.check_output([*git_base, *args], text=True, encoding='utf-8', errors='replace').rstrip('\n')
     def git_code(*args):
-        return subprocess.run([*git_base, *args]).returncode
+        with update_spinner('git ' + args[0]):
+            result = subprocess.run([*git_base, *args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
+        if result.stdout: print(result.stdout, end='', flush=True)
+        return result.returncode
     def ancestor(older, newer):
         code = git_code('merge-base','--is-ancestor',older,newer)
         if code not in (0,1): raise RuntimeError('Cannot compare local and remote Git history.')
@@ -493,7 +540,7 @@ def commit_gen3(message=None):
         log(f"Pushed current branch '{branch}' to origin.", 'PASS')
     if message is not None and (not message.strip() or '\n' in message or '\r' in message):
         raise ValueError('Supply a non-empty, single-line commit subject.')
-    scope = ['src','examples','tests','docs','.devcontainer','.github','setup','update.bat','update.sh','Directory.Build.props','Directory.Build.targets','Directory.Packages.props','HostTaskArchitecture.targets','NuGet.Config','cosmos.slnx','Makefile','.gitignore','.gitattributes','.gitmodules','.editorconfig','README.md','CONTRIBUTING.md','LICENSE']
+    scope = ['src','examples','tests','docs','tools/Gen3CommandDisk/command_disk.py','tools/Gen3CommandDisk/test_command_disk.py','tools/Gen3CommandDisk/Prepare-CommandDisk.ps1','.devcontainer','.github','setup','update.bat','update.sh','Directory.Build.props','Directory.Build.targets','Directory.Packages.props','HostTaskArchitecture.targets','NuGet.Config','cosmos.slnx','Makefile','.gitignore','.gitattributes','.gitmodules','.editorconfig','README.md','CONTRIBUTING.md','LICENSE']
     exclude = [':(exclude,glob)**/'+pattern for pattern in ('bin/**','obj/**','artifacts/**','Logs/**','output-*/**','*.iso','*.nupkg','*.binlog','*.log','*.zip','*.bak','*.img','*.dll','*.exe','global.json','.env*')]
     def validate_staged_scope():
         # Compare Git's own pathspec-filtered name list. Disable rename detection
@@ -614,7 +661,7 @@ def install_gen3_archive(root, explicit=None):
     history.mkdir(parents=True,exist_ok=True)
     receipt = history/receipt_name
     digest = hashlib.sha256()
-    with archive.open('rb') as source:
+    with update_spinner(f'Checking ZIP checksum: {archive.name}'), archive.open('rb') as source:
         for block in iter(lambda: source.read(1024*1024),b''): digest.update(block)
     digest = digest.hexdigest()
     if receipt.exists():
@@ -623,7 +670,7 @@ def install_gen3_archive(root, explicit=None):
         return
     log(f'ZIP: {archive}')
     log(f'Destination: {root}')
-    with zipfile.ZipFile(archive) as z, tempfile.TemporaryDirectory(prefix='cosmos-update-') as temp:
+    with update_spinner('Validating and installing ZIP'), zipfile.ZipFile(archive) as z, tempfile.TemporaryDirectory(prefix='cosmos-update-') as temp:
         stage = Path(temp)
         entries = []
         seen = set()
@@ -666,25 +713,28 @@ def install_gen3_archive(root, explicit=None):
                 if not target.is_file() or not __import__('filecmp').cmp(target,stage/relative,shallow=False):
                     raise ValueError('A different gitcommand is already pending or the bootstrap files differ. Complete or move the queue before installing.')
             receipt.write_text(digest+'\n',encoding='ascii')
-            log('ZIP already extracted; recorded installation.','PASS')
-            return
+            already_extracted = True
+        else:
+            already_extracted = False
         count = 0
-        # Publish the queue after the other files are installed.
-        for _, relative, is_dir, _ in sorted(entries,key=lambda entry: entry[1].as_posix().casefold()=='gitcommand'):
-            target = root / relative
-            if is_dir: target.mkdir(parents=True, exist_ok=True); continue
-            target.parent.mkdir(parents=True, exist_ok=True)
-            # Replace rather than writing through an existing hard link.
-            with tempfile.NamedTemporaryFile(dir=target.parent, prefix='.cosmos-update-', delete=False) as f:
-                tmp = Path(f.name)
-            try:
-                shutil.copy2(stage / relative, tmp)
-                os.replace(tmp, target)
-            finally:
-                if tmp.exists(): tmp.unlink()
-            count += 1
+        if not already_extracted:
+            # Publish the queue after the other files are installed.
+            for _, relative, is_dir, _ in sorted(entries,key=lambda entry: entry[1].as_posix().casefold()=='gitcommand'):
+                target = root / relative
+                if is_dir: target.mkdir(parents=True, exist_ok=True); continue
+                target.parent.mkdir(parents=True, exist_ok=True)
+                # Replace rather than writing through an existing hard link.
+                with tempfile.NamedTemporaryFile(dir=target.parent, prefix='.cosmos-update-', delete=False) as f:
+                    tmp = Path(f.name)
+                try:
+                    shutil.copy2(stage / relative, tmp)
+                    os.replace(tmp, target)
+                finally:
+                    if tmp.exists(): tmp.unlink()
+                count += 1
     receipt.write_text(digest+'\n',encoding='ascii')
-    log(f'Applied {count} files successfully.', 'PASS')
+    if already_extracted: log('ZIP already extracted; recorded installation.','PASS')
+    else: log(f'Applied {count} files successfully.', 'PASS')
 
 
 lock = None

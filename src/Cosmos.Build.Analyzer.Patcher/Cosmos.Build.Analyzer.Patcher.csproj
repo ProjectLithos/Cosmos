@@ -27,9 +27,16 @@
   <ItemGroup>
     <None Include="$(OutputPath)Cosmos.Build.API.dll" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
   </ItemGroup>
-  <ItemGroup>
-          <TargetPathWithTargetPlatformMoniker Include="$(OutputPath)*.dll" IncludeRuntimeDependency="false" />
-  </ItemGroup>
+  <!-- ProjectReference consumers load the analyzer through Roslyn, not through
+       their ordinary runtime references. Return the dependency explicitly: an
+       evaluation-time wildcard misses the DLL on a clean source build.
+       The API ProjectReference copies the DLL alongside the analyzer. -->
+  <Target Name="CosmosGetAnalyzerDependencyPaths" BeforeTargets="GetTargetPathWithTargetPlatformMoniker">
+    <ItemGroup>
+      <TargetPathWithTargetPlatformMoniker Include="$(TargetDir)Cosmos.Build.API.dll"
+                                         IncludeRuntimeDependency="false" />
+    </ItemGroup>
+  </Target>
   <PropertyGroup>
     <!-- Host-side tools must not inherit the kernel architecture. -->
     <PlatformTarget>AnyCPU</PlatformTarget>

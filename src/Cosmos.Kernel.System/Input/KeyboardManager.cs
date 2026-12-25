@@ -215,6 +215,10 @@ public static class KeyboardManager
     /// </summary>
     private static void Enqueue(KeyEvent keyEvent)
     {
+        if (ForegroundCommandCancellation.TryConsume(keyEvent))
+        {
+            return;
+        }
         if (KeyRouter is { } router)
         {
             router(keyEvent);

@@ -31,6 +31,7 @@ public static class CosmosConsoleColour {
     } catch { $ansi = $false }
 }
 function Write-UpdateLog([string]$Message, [string]$Status = '') {
+    if ($null -ne $script:ArchiveSpinner) { $script:ArchiveSpinner.Dispose(); $script:ArchiveSpinner = $null }
     $body = if ($Status) { "${Status}: $Message" } else { $Message }
     if ([Console]::IsOutputRedirected -or (Test-Path Env:NO_COLOR)) {
         [Console]::WriteLine("[UPDATE] $body")
@@ -97,7 +98,7 @@ public sealed class CosmosUpdateSpinner : IDisposable {
             if (stopped) return;
             stopped = true;
             timer.Dispose();
-            try { Console.Write("\r" + new string(' ', width) + "\r"); } catch (Exception) {}
+            try { Console.Write("\r" + new string(' ', width) + "\r" + (prefix.StartsWith("\u001b") ? "\u001b[0m" : "")); } catch (Exception) {}
         }
     }
 }
@@ -131,6 +132,7 @@ function Invoke-GitCommandFile([string]$root) {
     # accepts one literal maintained source file; commit/push remain explicit.
     $addPattern = '^git add --intent-to-add -- (?:"([A-Za-z0-9_ ./+-]+)"|([A-Za-z0-9_./+-]+))$'
     $sourceRoots = @('src','examples','tests','docs')
+    $commandTools = @('tools/Gen3CommandDisk/command_disk.py','tools/Gen3CommandDisk/test_command_disk.py','tools/Gen3CommandDisk/Prepare-CommandDisk.ps1')
     $sourceExtensions = @('.cs','.csproj','.fs','.fsproj','.vb','.vbproj','.c','.cc','.cpp','.h','.hpp','.s','.asm','.props','.targets','.slnx','.xml','.json','.md','.txt','.sh','.ps1','.bat','.cmd','.yml','.yaml','.config')
 
     $pattern = '^git\s+apply\s+(?:(--check)\s+)?(?:"([^"]+)"|''([^'']+)''|([^\s"'';|&<>]+))$'
@@ -147,12 +149,12 @@ function Invoke-GitCommandFile([string]$root) {
         if ($line -cmatch $addPattern) {
             $name = if ($Matches[1]) { $Matches[1] } else { $Matches[2] }
             $parts = $name.Split('/')
-            if ($parts.Count -lt 2 -or $parts[0] -cnotin $sourceRoots) { throw "Not a maintained source path: $name" }
+            if ($parts.Count -lt 2 -or ($parts[0] -cnotin $sourceRoots -and $name -cnotin $commandTools)) { throw "Not a maintained source path: $name" }
             foreach ($part in $parts) {
                 if (-not $part -or $part -in '.', '..', 'bin', 'obj', 'artifacts', 'logs', '.git' -or $part -match '[ .]$|^output-|^\.env|^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\..*)?$') { throw "Not a maintained source path: $name" }
             }
             $leaf = $parts[-1]
-            if ($leaf -notin '.editorconfig','NuGet.Empty._' -and ([IO.Path]::GetExtension($leaf) -notin $sourceExtensions -or $leaf.StartsWith('.') -or $leaf -ieq 'global.json')) { throw "Not a maintained source file: $name" }
+            if ($name -cnotin $commandTools -and $leaf -notin '.editorconfig','NuGet.Empty._' -and ([IO.Path]::GetExtension($leaf) -notin $sourceExtensions -or $leaf.StartsWith('.') -or $leaf -ieq 'global.json')) { throw "Not a maintained source file: $name" }
             $commands += [pscustomobject]@{ Line=$lineNo; Text=$line; Args=@('--literal-pathspecs','add','--intent-to-add','--',$name); AddPath=$name }
             continue
         }
@@ -172,7 +174,6 @@ function Invoke-GitCommandFile([string]$root) {
     # never automatically replayed; keep it for manual review instead.
     [IO.File]::Move($queue,$running)
     foreach ($command in $commands) {
-        Write-UpdateLog "gitcommand line $($command.Line): $($command.Text)"
         $gitArgs = $command.Args
         if ($command.AddPath) {
             $cursor = $root
@@ -184,8 +185,11 @@ function Invoke-GitCommandFile([string]$root) {
             }
         }
         $old = $ErrorActionPreference
-        try { $ErrorActionPreference = 'Continue'; & git -C $root @gitArgs; $code = $LASTEXITCODE }
-        finally { $ErrorActionPreference = $old }
+        $spinner = Start-UpdateSpinner "gitcommand line $($command.Line): $($command.Text)"
+        try { $ErrorActionPreference = 'Continue'; $output = & git -C $root @gitArgs 2>&1; $code = $LASTEXITCODE }
+        finally { $ErrorActionPreference = $old; if ($null -ne $spinner) { $spinner.Dispose() } }
+        if ($null -ne $spinner) { Write-UpdateLog "gitcommand line $($command.Line): $($command.Text)" }
+        $output | Out-Host
         if ($code -ne 0) { throw "gitcommand line $($command.Line) failed (exit $code). Review gitcommand.running; requested action not started." }
     }
     $history = Join-Path $root 'artifacts/gitcommand-history'
@@ -238,11 +242,21 @@ function Invoke-Gen3Build([string]$root, [string]$logs, [string]$iso) {
         if ($exe -eq 'dotnet' -and $argv[0] -in @('build','pack','restore','publish')) { $argv += "-p:ArtifactsPath=$artifacts" }
         Add-Content -LiteralPath $logfile -Encoding UTF8 -Value ("`n> $exe " + ($argv -join ' '))
         $old = $ErrorActionPreference
+        $label = "$exe $($argv[0])"
+        if ($argv.Count -gt 1) {
+            $projectArg = @($argv | Where-Object { $_ -like '*.csproj' } | Select-Object -First 1)
+            if ($projectArg.Count) { $label += " $([IO.Path]::GetFileNameWithoutExtension($projectArg[0]))" }
+            elseif ($exe -eq 'git') { $label += " $($argv[1])" }
+            $arch = @($argv | Where-Object { $_ -like '-p:CosmosArch=*' } | Select-Object -First 1)
+            if ($arch.Count) { $label += " ($($arch[0].Split('=')[1]))" }
+        }
+        if ($label -like 'dotnet publish DevKernel*') { $label = 'Building DevKernel and creating ISO' }
+        $spinner = Start-UpdateSpinner $label
         try {
             $ErrorActionPreference = 'Continue'
             if ($Capture) { $output = & $exe @argv 2>&1; $code = $LASTEXITCODE; $output | Out-File -LiteralPath $logfile -Append -Encoding utf8 }
             else { & $exe @argv 2>&1 | Out-File -LiteralPath $logfile -Append -Encoding utf8; $code = $LASTEXITCODE }
-        } finally { $ErrorActionPreference = $old }
+        } finally { $ErrorActionPreference = $old; if ($null -ne $spinner) { $spinner.Dispose() } }
         if ($code -ne 0) { throw "$exe exited $code; see $logfile" }
         if ($Capture) { return @($output | ForEach-Object { $_.ToString() }) }
     }
@@ -253,7 +267,10 @@ function Invoke-Gen3Build([string]$root, [string]$logs, [string]$iso) {
         [IO.File]::WriteAllText($cfg,$xml,(New-Object Text.UTF8Encoding($false)))
     }
     function Clear-LocalCache {
+        $spinner = Start-UpdateSpinner 'Clearing local package cache'
+        try {
         foreach ($p in $ids) { $d = Join-Path (Join-Path $cache $p.ToLowerInvariant()) $version.ToLowerInvariant(); if (Test-Path -LiteralPath $d) { Remove-Item -LiteralPath $d -Recurse -Force } }
+        } finally { if ($null -ne $spinner) { $spinner.Dispose() } }
     }
     function Get-Project([string]$p) { return (Join-Path $root "src\$p\$p.csproj") }
     function Test-AnyCpu([byte[]]$b) {
@@ -267,6 +284,8 @@ function Invoke-Gen3Build([string]$root, [string]$logs, [string]$iso) {
         return $false
     }
     function Test-Packages([string]$path) {
+        $spinner = Start-UpdateSpinner 'Verifying package inventory and host architecture'
+        try {
         try {
             foreach ($p in $ids) {
                 $package=Join-Path $path "$p.$version.nupkg"
@@ -287,8 +306,13 @@ function Invoke-Gen3Build([string]$root, [string]$logs, [string]$iso) {
             }
             return $true
         } catch { Add-Content -LiteralPath $logfile -Value "Package validation: $_"; return $false }
+        } finally { if ($null -ne $spinner) { $spinner.Dispose() } }
     }
-    function Get-PackageHashes([string]$path) { return @($ids | ForEach-Object { (Get-FileHash -LiteralPath (Join-Path $path "$_.$version.nupkg") -Algorithm SHA256).Hash }) }
+    function Get-PackageHashes([string]$path) {
+        $spinner = Start-UpdateSpinner 'Hashing packages'
+        try { return @($ids | ForEach-Object { (Get-FileHash -LiteralPath (Join-Path $path "$_.$version.nupkg") -Algorithm SHA256).Hash }) }
+        finally { if ($null -ne $spinner) { $spinner.Dispose() } }
+    }
     try {
         $sdk = @(Invoke-Checked 'dotnet' @('--version') -Capture)[-1].Trim()
         $tfmMatch=[regex]::Match((Get-Content (Join-Path $root 'Directory.Build.props') -Raw),'<CosmosKernelTargetFrameworks>([^<]+)</CosmosKernelTargetFrameworks>')
@@ -349,7 +373,10 @@ function Invoke-Gen3Build([string]$root, [string]$logs, [string]$iso) {
         }
         [void]$fingerData.AppendLine("$version|$sdk|$($tfms -join ',')|updater-v3-windows")
         $files=@(Invoke-Checked 'git' @('ls-files','--cached','--others','--exclude-standard','--','src','Directory.Build.props','Directory.Build.targets','Directory.Packages.props','HostTaskArchitecture.targets','.gitmodules') -Capture | Sort-Object -Unique)
+        $spinner = Start-UpdateSpinner 'Hashing source files'
+        try {
         foreach ($name in $files) { $path=Join-Path $root $name; if (Test-Path -LiteralPath $path -PathType Leaf) { [void]$fingerData.AppendLine("$name $((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash)") } }
+        } finally { if ($null -ne $spinner) { $spinner.Dispose() } }
         [void]$fingerData.AppendLine((@(Invoke-Checked 'git' @('submodule','status','--recursive') -Capture) -join "`n"))
         $fingerprint=[BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($fingerData.ToString()))).Replace('-',''); $sha.Dispose()
         $valid=Test-Packages $feed
@@ -413,11 +440,8 @@ function Invoke-Gen3Build([string]$root, [string]$logs, [string]$iso) {
         foreach ($name in @('Sdk.props','Sdk.targets')) { if (-not (Test-Path -LiteralPath (Join-Path $sdkImports $name) -PathType Leaf)) { throw "SDK restore did not extract $name into $sdkImports; see $logfile" } }
         Write-UpdateLog 'SDK package and cached imports verified.' PASS
         if (Test-Path -LiteralPath $iso) { Move-Item -LiteralPath $iso -Destination "$iso.previous" -Force }
-        $spinner = Start-UpdateSpinner 'Building DevKernel and creating ISO'
-        try {
-            Invoke-Checked 'dotnet' @('publish',(Join-Path $root 'examples\DevKernel\DevKernel.csproj'),'--no-restore','-c','Debug','-r','linux-x64','-p:CosmosArch=x64','-p:DefineConstants=ARCH_X64','-p:Platform=AnyCPU','-p:PlatformTarget=AnyCPU','-p:UseSharedCompilation=false','-m:1','-nr:false','--disable-build-servers','-o',(Split-Path -Parent $iso),"-bl:$(Join-Path $logs 'Update-Build.binlog')")
-            if (-not (Test-Path -LiteralPath $iso -PathType Leaf) -or (Get-Item -LiteralPath $iso).Length -eq 0) { throw "New ISO not found: $iso" }
-        } finally { if ($null -ne $spinner) { $spinner.Dispose() } }
+        Invoke-Checked 'dotnet' @('publish',(Join-Path $root 'examples\DevKernel\DevKernel.csproj'),'--no-restore','-c','Debug','-r','linux-x64','-p:CosmosArch=x64','-p:DefineConstants=ARCH_X64','-p:Platform=AnyCPU','-p:PlatformTarget=AnyCPU','-p:UseSharedCompilation=false','-m:1','-nr:false','--disable-build-servers','-o',(Split-Path -Parent $iso),"-bl:$(Join-Path $logs 'Update-Build.binlog')")
+        if (-not (Test-Path -LiteralPath $iso -PathType Leaf) -or (Get-Item -LiteralPath $iso).Length -eq 0) { throw "New ISO not found: $iso" }
         Write-UpdateLog ("Build completed in {0:F1}s. ISO: {1}" -f $timer.Elapsed.TotalSeconds,$iso) PASS
     } finally {
         [IO.File]::WriteAllBytes($globalfile,$originalGlobal)
@@ -432,13 +456,19 @@ function Invoke-Gen3Build([string]$root, [string]$logs, [string]$iso) {
 function Invoke-Gen3Commit([string]$root, [string]$message) {
     $gitOptions = @('-c','core.autocrlf=false','-c','rebase.updateRefs=false','-c','rebase.autoStash=false')
     function Git-Checked([string[]]$arguments) {
-        $result = & git -C $root @gitOptions @arguments
-        if ($LASTEXITCODE -ne 0) { throw "git $($arguments[0]) failed ($LASTEXITCODE). Inspect git status before retrying." }
+        $spinner = Start-UpdateSpinner "git $($arguments[0])"
+        try { $result = & git -C $root @gitOptions @arguments; $code = $LASTEXITCODE }
+        finally { if ($null -ne $spinner) { $spinner.Dispose() } }
+        if ($code -ne 0) { throw "git $($arguments[0]) failed ($code). Inspect git status before retrying." }
         return $result
     }
     function Git-Code([string[]]$arguments) {
-        & git -C $root @gitOptions @arguments | Out-Host
-        return $LASTEXITCODE
+        $spinner = Start-UpdateSpinner "git $($arguments[0])"
+        $old = $ErrorActionPreference
+        try { $ErrorActionPreference = 'Continue'; $output = & git -C $root @gitOptions @arguments 2>&1; $code = $LASTEXITCODE }
+        finally { $ErrorActionPreference = $old; if ($null -ne $spinner) { $spinner.Dispose() } }
+        $output | Out-Host
+        return $code
     }
     function Test-Ancestor([string]$older,[string]$newer) {
         $code = Git-Code @('merge-base','--is-ancestor',$older,$newer)
@@ -506,7 +536,7 @@ function Invoke-Gen3Commit([string]$root, [string]$message) {
         Write-UpdateLog "Pushed current branch '$branch' to origin." PASS
     }
     if ($message -and ($message -match '[\r\n]' -or -not $message.Trim())) { throw 'Supply a non-empty, single-line commit subject.' }
-    $scope = @('src','examples','tests','docs','.devcontainer','.github','setup','update.bat','update.sh','Directory.Build.props','Directory.Build.targets','Directory.Packages.props','HostTaskArchitecture.targets','NuGet.Config','cosmos.slnx','Makefile','.gitignore','.gitattributes','.gitmodules','.editorconfig','README.md','CONTRIBUTING.md','LICENSE')
+    $scope = @('src','examples','tests','docs','tools/Gen3CommandDisk/command_disk.py','tools/Gen3CommandDisk/test_command_disk.py','tools/Gen3CommandDisk/Prepare-CommandDisk.ps1','.devcontainer','.github','setup','update.bat','update.sh','Directory.Build.props','Directory.Build.targets','Directory.Packages.props','HostTaskArchitecture.targets','NuGet.Config','cosmos.slnx','Makefile','.gitignore','.gitattributes','.gitmodules','.editorconfig','README.md','CONTRIBUTING.md','LICENSE')
     $exclude = @(':(exclude,glob)**/bin/**',':(exclude,glob)**/obj/**',':(exclude,glob)**/artifacts/**',':(exclude,glob)**/Logs/**',':(exclude,glob)**/output-*/**',':(exclude,glob)**/*.iso',':(exclude,glob)**/*.nupkg',':(exclude,glob)**/*.binlog',':(exclude,glob)**/*.log',':(exclude,glob)**/*.zip',':(exclude,glob)**/*.bak',':(exclude,glob)**/*.img',':(exclude,glob)**/*.dll',':(exclude,glob)**/*.exe',':(exclude,glob)**/global.json',':(exclude,glob)**/.env*')
     function Get-ApprovedScopeNames {
         # Git applies the same pathspec and exclusions used by staging.
@@ -627,7 +657,9 @@ function Install-Gen3Archive([string]$root, [string]$explicit) {
     $receiptName = if ($version) { 'Gen3-Update-' + $version.ToString().Replace('.','-') + '.zip.sha256' } else { $archive.Name + '.sha256' }
     [void][IO.Directory]::CreateDirectory($history)
     $receipt = Join-Path $history $receiptName
-    $digest = (Get-FileHash -LiteralPath $archive.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+    $spinner = Start-UpdateSpinner "Checking ZIP checksum: $($archive.Name)"
+    try { $digest = (Get-FileHash -LiteralPath $archive.FullName -Algorithm SHA256).Hash.ToLowerInvariant() }
+    finally { if ($null -ne $spinner) { $spinner.Dispose() } }
     if (Test-Path -LiteralPath $receipt) {
         if ([IO.File]::ReadAllText($receipt).Trim() -ne $digest) { throw "ZIP version already installed with different contents: $($archive.Name). Use a new version." }
         Write-UpdateLog "ZIP already installed: $($archive.Name)" PASS
@@ -637,6 +669,7 @@ function Install-Gen3Archive([string]$root, [string]$explicit) {
     Write-UpdateLog "Destination: $root"
     $stage = Join-Path ([IO.Path]::GetTempPath()) ('cosmos-update-' + [Guid]::NewGuid().ToString('N'))
     [void][IO.Directory]::CreateDirectory($stage)
+    $script:ArchiveSpinner = Start-UpdateSpinner 'Validating and installing ZIP'
     try {
     $zip = [IO.Compression.ZipFile]::OpenRead($archive.FullName)
     $entries = New-Object 'System.Collections.Generic.List[object]'
@@ -703,7 +736,7 @@ function Install-Gen3Archive([string]$root, [string]$explicit) {
                 $backupFile = Join-Path ([IO.Path]::GetDirectoryName($target)) ('.cosmos-backup-' + [Guid]::NewGuid().ToString('N'))
                 [IO.File]::Replace($tmp, $target, $backupFile)
                 try { [IO.File]::Delete($backupFile) }
-                catch { Write-UpdateLog "Replacement succeeded; backup retained: $backupFile" WARN }
+                catch { Write-UpdateLog "Replacement succeeded; backup retained: $backupFile" WARN; $script:ArchiveSpinner = Start-UpdateSpinner 'Installing remaining ZIP files' }
             }
             else { [IO.File]::Move($tmp, $target) }
         } finally { if ([IO.File]::Exists($tmp)) { [IO.File]::Delete($tmp) } }
@@ -711,7 +744,31 @@ function Install-Gen3Archive([string]$root, [string]$explicit) {
     }
     [IO.File]::WriteAllText($receipt,$digest,[Text.Encoding]::ASCII)
     Write-UpdateLog "Applied $count files successfully." PASS
-    } finally { if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue } }
+    } finally { if ($null -ne $script:ArchiveSpinner) { $script:ArchiveSpinner.Dispose(); $script:ArchiveSpinner = $null }; if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue } }
+}
+
+# Build and deploy the maintained external-command manifest using Windows .NET
+# via WSL interop, only after a successful OS build, under the updater lock.
+function Invoke-Gen3CommandBuild([string]$root) {
+    $manifest = Join-Path $root 'examples/HostTools/Gen3ElfBuilder/commands.json'
+    if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) { return }
+    if (-not (Get-Command wsl.exe -CommandType Application -ErrorAction SilentlyContinue)) {
+        throw 'Automatic ELF deployment needs WSL with Python 3. The command disk was not reformatted.'
+    }
+    if ($root -notmatch '^([A-Za-z]):\\(.*)$') {
+        throw 'Automatic command deployment requires a local drive-letter checkout.'
+    }
+    $wslRoot = '/mnt/' + $Matches[1].ToLowerInvariant() + '/' + $Matches[2].Replace('\','/')
+    Write-UpdateLog 'Checking external ELF commands after OS build'
+    $old = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $output = & wsl.exe --cd $wslRoot python3 tools/Gen3CommandDisk/command_disk.py auto --dotnet dotnet.exe 2>&1
+        $code = $LASTEXITCODE
+    } finally { $ErrorActionPreference = $old }
+    $output | Out-Host
+    if ($code -ne 0) { throw "External command build/deployment failed (exit $code); review the error and retry build. Verified pending outputs are retained." }
+    Write-UpdateLog 'External commands ready' PASS
 }
 
 try {
@@ -806,15 +863,30 @@ try {
             } else {
                 Write-UpdateLog 'Using QEMU default firmware search path.' WARN
             }
+            # Launch only: successful build provisions and populates this disk.
+            # No Python, WSL, compiler, installer or disk creation during run.
+            $commandDisk = Join-Path $root 'Disks/Gen3-Commands.img'
+            if (-not (Test-Path -LiteralPath $commandDisk -PathType Leaf)) { throw "Command disk not found: $commandDisk. Run update.bat build first." }
+            $diskItem = Get-Item -LiteralPath $commandDisk -Force
+            if (($diskItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                ($diskItem.Directory.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Linked command disk paths are refused.' }
+            $driveDisk = $commandDisk.Replace(',', ',,')
+            $diskArgs = @('-device', 'ich9-ahci,id=gen3ahci', '-drive', "file=$driveDisk,if=none,id=gen3commands,format=raw", '-device', 'ide-hd,drive=gen3commands,bus=gen3ahci.0')
+            Write-UpdateLog "Persistent command disk: $commandDisk" PASS
             Write-UpdateLog "Running $iso"
-            & $qemu @firmwareArgs -M q35 -cpu max -m 1024 -smp ([Environment]::ProcessorCount) -cdrom $iso -boot d -serial "file:$(Join-Path $logs 'last-serial.log')" -no-reboot -no-shutdown
-            if ($LASTEXITCODE -ne 0) { throw "QEMU exited with code $LASTEXITCODE" }
+            $spinner = Start-UpdateSpinner 'QEMU running'
+            $old = $ErrorActionPreference
+            try { $ErrorActionPreference = 'Continue'; $output = & $qemu @firmwareArgs -M q35 -cpu max -m 1024 -smp ([Environment]::ProcessorCount) -cdrom $iso @diskArgs -boot d -serial "file:$(Join-Path $logs 'last-serial.log')" -no-reboot -no-shutdown 2>&1; $code = $LASTEXITCODE }
+            finally { $ErrorActionPreference = $old; if ($null -ne $spinner) { $spinner.Dispose() } }
+            $output | Out-Host
+            if ($code -ne 0) { throw "QEMU exited with code $code" }
             Write-UpdateLog 'QEMU exited successfully.' PASS
             exit 0
         }
         $project = Join-Path $root 'examples\DevKernel\DevKernel.csproj'
         if (-not (Test-Path -LiteralPath $project -PathType Leaf)) { throw "Gen3 project not found: $project" }
         Invoke-Gen3Build $root $logs $iso
+        Invoke-Gen3CommandBuild $root
         exit 0
     }
 } catch {

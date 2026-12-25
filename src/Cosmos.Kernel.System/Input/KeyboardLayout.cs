@@ -1,4 +1,4 @@
-﻿// This code is licensed under the BSD 3-Clause license (see LICENSE for details)
+// This code is licensed under the BSD 3-Clause license (see LICENSE for details)
 // Ported from Cosmos.System2/Keyboard/ScanMapBase.cs
 
 namespace Cosmos.Kernel.System.Input;
@@ -9,7 +9,7 @@ namespace Cosmos.Kernel.System.Input;
 public abstract class KeyboardLayout
 {
     /// <summary>Mappings a layout is expected to declare, reserved up front.</summary>
-    private const int InitialKeyCapacity = 105;
+    private const int InitialKeyCapacity = 106;
 
     /// <summary>
     /// Scan code the keyboard devices report for the right Alt key. A layout
@@ -20,6 +20,31 @@ public abstract class KeyboardLayout
     /// no key.
     /// </summary>
     internal const byte RightAltScanCode = 0x60;
+
+    /// <summary>
+    /// Virtual scan code for the numpad divide key (<see cref="Key.NumDivide"/>),
+    /// folded from extended scan code <c>E0 35</c> so it does not collide with
+    /// the main layout's <c>0x35</c> key mapping.
+    /// </summary>
+    internal const byte NumDivideScanCode = 0x61;
+
+    // Reserved byte-valued keyboard-sink codes (0x62-0x6B), matching
+    // KeyboardNavigationScanCodes in the drivers assembly. These are
+    // physical navigation keys, independent of Num Lock and layout.
+    private static Key NavigationKey(byte scanCode) => scanCode switch
+    {
+        0x62 => Key.Home,
+        0x63 => Key.UpArrow,
+        0x64 => Key.PageUp,
+        0x65 => Key.LeftArrow,
+        0x66 => Key.RightArrow,
+        0x67 => Key.End,
+        0x68 => Key.DownArrow,
+        0x69 => Key.PageDown,
+        0x6A => Key.Insert,
+        0x6B => Key.Delete,
+        _ => Key.NoName
+    };
 
     private bool _keysInitialized;
 
@@ -64,7 +89,9 @@ public abstract class KeyboardLayout
     /// <param name="numLock">Whether num-lock is active.</param>
     /// <param name="capsLock">Whether caps-lock is active.</param>
     /// <returns>The translated <see cref="KeyEvent"/>, an empty one for scan code 0,
-    /// or <see langword="null"/> when no mapping matches the scan code.</returns>
+    /// or <see langword="null"/> when no mapping matches the scan code. The keypad
+    /// divide (<see cref="NumDivideScanCode"/>) is the exception: a layout that lists
+    /// nothing for it gets <see cref="Key.NumDivide"/> and a slash.</returns>
     internal KeyEvent? ConvertScanCode(byte scanKey, bool ctrl, bool shift, bool alt, bool numLock, bool capsLock)
     {
         EnsureKeysInitialized();
@@ -99,6 +126,14 @@ public abstract class KeyboardLayout
         if ((scan & 0x80) != 0)
         {
             scan = (byte)(scan ^ 0x80);
+        }
+
+        Key navigation = NavigationKey(scan);
+        if (navigation != Key.NoName)
+        {
+            keyEvent.Key = navigation;
+            keyEvent.KeyChar = '\0';
+            return keyEvent;
         }
 
         for (int index = 0; index < Keys.Count; index++)
@@ -142,6 +177,16 @@ public abstract class KeyboardLayout
             }
         }
 
+        // A layout with no entry for the keypad divide gets what the shipped
+        // layouts list for it: a slash, and no character while Control is
+        // held, so the key reads the same whoever wrote the layout.
+        if (!found && scan == NumDivideScanCode)
+        {
+            keyEvent.KeyChar = ctrl ? '\0' : '/';
+            keyEvent.Key = Key.NumDivide;
+            return keyEvent;
+        }
+
         return found ? keyEvent : null;
     }
 
@@ -153,6 +198,12 @@ public abstract class KeyboardLayout
     internal bool ScanCodeMatchesKey(byte scanCode, Key key)
     {
         EnsureKeysInitialized();
+
+        Key navigation = NavigationKey(scanCode);
+        if (navigation != Key.NoName)
+        {
+            return navigation == key;
+        }
 
         for (int i = 0; i < Keys.Count; i++)
         {

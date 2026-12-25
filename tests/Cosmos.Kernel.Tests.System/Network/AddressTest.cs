@@ -74,8 +74,8 @@ public class AddressTest
         {
             var address = new Address4(0x12345678u);
 
-            // ReSharper disable once EqualExpressionComparison
-            bool actual = address == address;
+            var sameAddress = address;
+            bool actual = address == sameAddress;
 
             Assert.That(actual, Is.True);
         }
@@ -130,7 +130,7 @@ public class AddressTest
         {
             Address address = new Address4(0xC0A8010Au);
 
-            string actual = address.ToString();
+            string? actual = address.ToString();
 
             Assert.That(actual, Is.EqualTo("192.168.1.10"));
         }
@@ -211,7 +211,9 @@ public class AddressTest
             Assert.Multiple(() =>
             {
                 Assert.That(a == null!, Is.False);
-                Assert.That(a != null!, Is.True);
+                // The preceding null comparison updates compiler flow state;
+                // this is the same known non-null operand.
+                Assert.That(a! != null!, Is.True);
             });
         }
     }
