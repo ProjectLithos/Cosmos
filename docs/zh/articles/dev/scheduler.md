@@ -1,5 +1,5 @@
 ---
-source_hash: c5e5b86ae0209b98991eecb8a95d6271452fbd46
+source_hash: aea1cbd47ea1b54f5eae5feab206abcd3d57e3c2
 ---
 <a id="overview"></a>
 
@@ -162,7 +162,7 @@ stateDiagram-v2
 | 架构 | 调度器节拍 | 软件定时器（[定时器与闹钟](#timers-and-alarms)） |
 |--------------|----------------|------------------------------|
 | x64 | LAPIC 定时器，向量 239，周期性，10 ms | IRQ 0 上的 PIT，一次性，每次中断后重新设置，10 ms |
-| ARM64 | Generic Timer，INTID 30，每次中断后重新设置，10 ms | 同一个中断，在调度器节拍之前分派 |
+| ARM64 | Generic Timer，INTID 30（设备树另行指定时除外），每次中断后重新设置，10 ms | 同一个中断，在调度器节拍之前分派 |
 
 两种情况下，处理程序都把*配置的*间隔作为 `elapsedNs` 传入，而不是实际测得的经过时间，并且自己计算保存的上下文的地址：托管 IRQ 入口收到一个指向通用寄存器块的指针，处理程序减去 SIMD 保存区（x64 上 256 字节，ARM64 上 512 字节）以得到 `ThreadContext` 的基址。被抢占线程的 `StackPointer` 中保存的就是这个地址。
 

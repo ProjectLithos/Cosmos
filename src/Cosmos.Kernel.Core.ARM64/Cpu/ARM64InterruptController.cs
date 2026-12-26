@@ -99,9 +99,9 @@ internal class ARM64InterruptController : IInterruptController
         // Initialize the GIC (Generic Interrupt Controller)
         GIC.Initialize();
 
-        // Enable timer interrupts (PPI 30 = non-secure physical timer)
-        GIC.SetPriority(GIC.TIMER_NONSEC_PHYS, TimerPriorityMedium);  // Medium priority
-        GIC.EnableInterrupt(GIC.TIMER_NONSEC_PHYS);
+        // Enable timer interrupts (the non-secure physical timer's PPI)
+        GIC.SetPriority(GIC.TimerIrq, TimerPriorityMedium);  // Medium priority
+        GIC.EnableInterrupt(GIC.TimerIrq);
 
         // A handler, though it does nothing, is what takes the SGI down
         // Dispatch's IRQ path: the EOI, then the pending reschedule.

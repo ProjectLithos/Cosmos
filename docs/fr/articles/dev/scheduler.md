@@ -1,5 +1,5 @@
 ---
-source_hash: c5e5b86ae0209b98991eecb8a95d6271452fbd46
+source_hash: aea1cbd47ea1b54f5eae5feab206abcd3d57e3c2
 ---
 <a id="overview"></a>
 
@@ -162,7 +162,7 @@ L'ordonnanceur ne possède pas de minuteur ; il expose `OnTimerInterrupt` et lai
 | Architecture | Tick de l'ordonnanceur | Minuteurs logiciels ([Minuteurs et alarmes](#timers-and-alarms)) |
 |--------------|----------------|------------------------------|
 | x64 | Minuteur LAPIC, vecteur 239, périodique, 10 ms | PIT sur l'IRQ 0, ponctuel, réarmé à chaque interruption, 10 ms |
-| ARM64 | Generic Timer, INTID 30, réarmé à chaque interruption, 10 ms | même interruption, traitée avant le tick de l'ordonnanceur |
+| ARM64 | Generic Timer, INTID 30 sauf si le device tree en nomme un autre, réarmé à chaque interruption, 10 ms | même interruption, traitée avant le tick de l'ordonnanceur |
 
 Dans les deux cas, le gestionnaire d'interruption passe l'intervalle *configuré* comme `elapsedNs`, et non un temps écoulé mesuré, et calcule lui-même l'adresse du contexte sauvegardé : l'entrée IRQ managée reçoit un pointeur vers le bloc des registres généraux, et le gestionnaire d'interruption soustrait la zone de sauvegarde SIMD (256 octets sur x64, 512 sur ARM64) pour retrouver la base du `ThreadContext`. C'est cette adresse que contiendra le `StackPointer` d'un thread préempté.
 
