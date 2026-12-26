@@ -43,9 +43,11 @@ internal class ARM64InterruptController : IInterruptController
     /// <summary>
     /// The SGI of the scheduler's self-interrupt (<see cref="TryRaiseReschedule"/>).
     /// Not 0 to 3: an IRQ's INTID indexes the same handler table where
-    /// ExceptionHandler puts the four exception types.
+    /// ExceptionHandler puts the four exception types. Not 8 to 15: firmware
+    /// keeps those for the secure side on a GIC with two security states,
+    /// which then ignores the write that enables one, without a fault.
     /// </summary>
-    private const uint RescheduleSgi = 8;
+    private const uint RescheduleSgi = 7;
 
     /// <summary>GIC priority of the reschedule SGI: the timer's, so neither preempts the other.</summary>
     private const byte ReschedulePriority = 0x80;

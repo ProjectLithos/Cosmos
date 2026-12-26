@@ -198,7 +198,7 @@ A thread that blocks or sleeps gives the CPU away through `SchedulerManager.Park
 | Architecture | Reschedule interrupt |
 |--------------|----------------------|
 | x64 | Local APIC self-IPI, vector `0xF0` |
-| ARM64 | SGI 8, through `ICC_SGI1R_EL1` on GICv3 or `GICD_SGIR` on GICv2 |
+| ARM64 | SGI 7, through `ICC_SGI1R_EL1` on GICv3 or `GICD_SGIR` on GICv2 |
 
 `Park` then waits until the state leaves `Blocked` or `Sleeping`, which happens once a wake readied the thread and the scheduler ran it again, or at once when the wake landed before the switch. Halting instead left the CPU idle for the rest of the tick every time a thread blocked. A thread parking before the controller can raise the interrupt still halts; the idle thread never parks at all (see the primitives below), and halts between its checks of the condition variable.
 

@@ -1,5 +1,5 @@
 ---
-source_hash: aea1cbd47ea1b54f5eae5feab206abcd3d57e3c2
+source_hash: f329f14883e7416827e98c8c815f99396b777711
 ---
 <a id="overview"></a>
 
@@ -227,7 +227,7 @@ Un thread qui se bloque ou s'endort cède le CPU par `SchedulerManager.Park`, ap
 | Architecture | Interruption de réordonnancement |
 |--------------|----------------------|
 | x64 | Auto-IPI du Local APIC, vecteur `0xF0` |
-| ARM64 | SGI 8, par `ICC_SGI1R_EL1` sur GICv3 ou `GICD_SGIR` sur GICv2 |
+| ARM64 | SGI 7, par `ICC_SGI1R_EL1` sur GICv3 ou `GICD_SGIR` sur GICv2 |
 
 `Park` attend ensuite que l'état quitte `Blocked` ou `Sleeping`, ce qui arrive une fois qu'un réveil a rendu le thread prêt et que l'ordonnanceur l'a de nouveau exécuté, ou immédiatement quand le réveil est arrivé avant le changement. S'arrêter (halt) à la place laissait le CPU inactif pendant le reste du tick chaque fois qu'un thread se bloquait. Un thread qui se met en attente avant que le contrôleur puisse déclencher l'interruption s'arrête toujours ; le thread inactif ne se met jamais en attente (voir les primitives plus bas), et s'arrête entre ses vérifications de la variable de condition.
 

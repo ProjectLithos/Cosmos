@@ -1,5 +1,5 @@
 ---
-source_hash: aea1cbd47ea1b54f5eae5feab206abcd3d57e3c2
+source_hash: f329f14883e7416827e98c8c815f99396b777711
 ---
 <a id="overview"></a>
 
@@ -227,7 +227,7 @@ sequenceDiagram
 | 架构 | 重新调度中断 |
 |--------------|----------------------|
 | x64 | Local APIC 自 IPI，向量 `0xF0` |
-| ARM64 | SGI 8，在 GICv3 上通过 `ICC_SGI1R_EL1`，在 GICv2 上通过 `GICD_SGIR` |
+| ARM64 | SGI 7，在 GICv3 上通过 `ICC_SGI1R_EL1`，在 GICv2 上通过 `GICD_SGIR` |
 
 随后 `Park` 等待状态离开 `Blocked` 或 `Sleeping`：当一次唤醒使线程就绪、且调度器再次运行了它时就会如此；如果唤醒在切换之前就已到达，则会立即如此。以前改用停机的做法，每当有线程阻塞，都会让 CPU 在该节拍剩余的时间里空闲。在控制器能够触发该中断之前就挂起的线程仍然会停机；空闲线程则从不挂起（见下文的原语），而是在检查条件变量的间隙停机。
 
