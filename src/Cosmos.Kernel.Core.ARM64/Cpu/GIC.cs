@@ -91,6 +91,13 @@ public static class GIC
     public static bool IsVersion3 => s_isV3;
 
     /// <summary>
+    /// Whether the distributor sits where the QEMU virt machine has it. Code
+    /// that touches another of that machine's fixed addresses asks this first:
+    /// on any other board, whatever is there may stall the bus.
+    /// </summary>
+    internal static bool IsAtQemuVirtBase => PhysToVirt(s_distBase) == PhysToVirt(QemuVirtGicdBase);
+
+    /// <summary>
     /// Brings the LPI/ITS path online if the platform reports an ITS, then
     /// registers the ARM64 MSI binder. Safe to call when no ITS is present
     /// as well: it logs and returns, leaving MsiRouting unregistered so callers
@@ -163,13 +170,6 @@ public static class GIC
 
             if (s_isV3 && acpiGic->RedistBase != 0)
             {
-                // Default to sysreg-only (safe on hardware where GICD/GICR
-                // MMIO is inaccessible). When the firmware advertises an
-                // ITS, we MUST take the full MMIO path: LPI delivery
-                // requires GICR_PROPBASER/PENDBASER writes against the
-                // redistributor, and the redistributor walk to populate
-                // CurrentCpuRdBase, neither of which run in sysreg-only.
-                bool useSysregOnly = acpiGic->ItsFound == 0;
                 Serial.Write("[GIC] ACPI: GICv3 GICD=0x");
                 Serial.WriteHex(acpiGic->DistBase);
                 Serial.Write(" GICR=0x");
@@ -178,41 +178,34 @@ public static class GIC
                 {
                     Serial.Write(" ITS=0x");
                     Serial.WriteHex(acpiGic->ItsBase);
-                    Serial.Write(" (full MMIO for ITS)");
-                }
-                else
-                {
-                    Serial.Write(" (sysreg-only)");
                 }
                 Serial.Write("\n");
 
-                if (useSysregOnly)
+                // The kernel sets the distributor and the redistributor up
+                // itself, with or without an ITS. Firmware may leave them
+                // with no group enabled and affinity routing off (EDK2 clears
+                // GICD_CTLR at ExitBootServices), and then no interrupt
+                // arrives, the timer's included.
+                bool registersMapped = DeviceMapper.EnsureMapped(acpiGic->DistBase);
+                // The redistributor walk strides 128 KiB frames until
+                // GICR_TYPER.Last, spanning the whole MADT-advertised
+                // region, and one 2 MiB block only covers 16 frames, so
+                // with more CPUs the walk would dereference past the
+                // mapping and data-abort at boot. Map every 2 MiB block
+                // the region touches (aligned loop so an unaligned
+                // base+length still covers the tail block).
+                ulong redistLength = acpiGic->RedistLength > 0 ? acpiGic->RedistLength : 1;
+                ulong redistEnd = acpiGic->RedistBase + redistLength;
+                for (ulong block = acpiGic->RedistBase & ~DeviceBlockOffsetMask; block < redistEnd; block += DeviceBlockSizeBytes)
                 {
-                    GICv3.Configure(PhysToVirt(acpiGic->DistBase), PhysToVirt(acpiGic->RedistBase));
-                    GICv3.Initialize(sysregOnly: true);
+                    registersMapped &= DeviceMapper.EnsureMapped(block);
                 }
-                else
-                {
-                    DeviceMapper.EnsureMapped(acpiGic->DistBase);
-                    // The redistributor walk strides 128 KiB frames until
-                    // GICR_TYPER.Last, spanning the whole MADT-advertised
-                    // region, and one 2 MiB block only covers 16 frames, so
-                    // with more CPUs the walk would dereference past the
-                    // mapping and data-abort at boot. Map every 2 MiB block
-                    // the region touches (aligned loop so an unaligned
-                    // base+length still covers the tail block).
-                    ulong redistLength = acpiGic->RedistLength > 0 ? acpiGic->RedistLength : 1;
-                    ulong redistEnd = acpiGic->RedistBase + redistLength;
-                    for (ulong block = acpiGic->RedistBase & ~DeviceBlockOffsetMask; block < redistEnd; block += DeviceBlockSizeBytes)
-                    {
-                        DeviceMapper.EnsureMapped(block);
-                    }
-                    // Same PhysToVirt as the sysreg-only path: GICD/GICR
-                    // accesses must use the Device mapping just installed,
-                    // not the WB-cacheable TTBR0 identity alias.
-                    GICv3.Configure(PhysToVirt(acpiGic->DistBase), PhysToVirt(acpiGic->RedistBase));
-                    GICv3.Initialize(sysregOnly: false);
-                }
+                // GICD/GICR accesses must use the Device mapping just
+                // installed, not the WB-cacheable TTBR0 identity alias.
+                GICv3.Configure(PhysToVirt(acpiGic->DistBase), PhysToVirt(acpiGic->RedistBase));
+                // Registers that could not be mapped would data-abort on the
+                // first read: the system registers are what is left.
+                GICv3.Initialize(sysregOnly: !registersMapped);
             }
             else if (s_isV3)
             {
