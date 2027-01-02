@@ -129,14 +129,7 @@ internal class X64PlatformInitializer : IPlatformInitializer
     public void InitializeClock()
     {
         Serial.WriteString("[X64HAL] Calibrating TSC frequency...\n");
-        if (InterruptManager.IsEnabled)
-        {
-            X64CpuOps.CalibrateTsc();
-        }
-        else
-        {
-            X64CpuOps.CalibrateTscWithoutInterrupts();
-        }
+        X64CpuOps.CalibrateTsc();
 
         Serial.WriteString("[X64HAL] TSC frequency: ");
         Serial.WriteNumber((ulong)X64CpuOps.TscFrequency);

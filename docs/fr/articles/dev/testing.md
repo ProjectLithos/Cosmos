@@ -1,5 +1,5 @@
 ---
-source_hash: 010ef904d581a69eb318e37e6e84ca987c0b243a
+source_hash: 91145176bd3945dc1edf10ac4921531d3c0b6af0
 ---
 <a id="testing"></a>
 
@@ -565,7 +565,7 @@ tests/
         └── Bootloader/limine.conf
 ```
 
-`tests/Cosmos.Kernel.Tests.System/` contient les tests côté hôte de `Cosmos.Kernel.System`. Il prend une référence de projet sur la bibliothèque et une autorisation `InternalsVisibleTo` accordée par celle-ci, et ses dossiers reflètent ceux de la bibliothèque (`Network/`, `Network/Protocols/`, `Input/`, `FileSystem/Ext2/`). La logique des couches inférieures qui n'a besoin d'aucun matériel y est testée aussi, comme le routage et le partage des lignes PCI de `Cosmos.Kernel.HAL`, sous `DriverKit/`.
+`tests/Cosmos.Kernel.Tests.System/` contient les tests côté hôte de `Cosmos.Kernel.System`. Il prend une référence de projet sur la bibliothèque et une autorisation `InternalsVisibleTo` accordée par celle-ci, et ses dossiers reflètent ceux de la bibliothèque (`Network/`, `Network/Protocols/`, `Input/`, `FileSystem/Ext2/`). La logique des couches inférieures qui n'a besoin d'aucun matériel y est testée aussi, comme le routage et le partage des lignes PCI de `Cosmos.Kernel.HAL`, sous `DriverKit/`, et la mesure qui sert à `Cosmos.Kernel.Core.X64` pour étalonner ses horloges au démarrage, sous `Cpu/`.
 
 ---
 

@@ -61,15 +61,6 @@ public static class LocalApic
     private const uint TIMER_DIVIDE_BY_1 = 0xB;
     private const uint TIMER_DIVIDE_BY_16 = 0x3;
 
-    // PIT calibration interface
-    private const ushort PIT_CHANNEL0_DATA = 0x40;
-    private const ushort PIT_COMMAND = 0x43;
-    private const uint PIT_FREQUENCY = 1193182;   // PIT base frequency in Hz
-    /// <summary>PIT command byte: channel 0, lobyte/hibyte access, mode 0 (one-shot), binary counting.</summary>
-    private const byte PIT_CMD_CHANNEL0_ONESHOT = 0x30;
-    /// <summary>PIT command byte: latch the current count of channel 0 for read-back.</summary>
-    private const byte PIT_CMD_LATCH_CHANNEL0 = 0x00;
-
     // Discovery
     /// <summary>IA32_APIC_BASE: the Local APIC's physical base and its global enable bit (Intel SDM Vol 3 §11.4.4).</summary>
     private const uint Ia32ApicBaseMsr = 0x1B;
@@ -83,12 +74,12 @@ public static class LocalApic
     private const int CpuidEdxApic = 1 << 9;
 
     // Software policy
-    /// <summary>Mask selecting the low byte of a 16-bit PIT count.</summary>
-    private const int LowByteMask = 0xFF;
-    /// <summary>Shift between the low and high bytes of a 16-bit PIT count.</summary>
-    private const int ByteShift = 8;
-    /// <summary>Duration of the PIT-referenced calibration window in milliseconds.</summary>
-    private const uint CalibrationDurationMs = 10;
+    private const uint MillisecondsPerSecond = 1000;
+    /// <summary>
+    /// Timer rate taken when none can be measured: a 100 MHz bus divided by 16. An estimate, so
+    /// that the scheduler still ticks.
+    /// </summary>
+    private const ulong DefaultTimerFrequency = 6_250_000;
     /// <summary>Maximum LAPIC timer initial count (32-bit register, all bits set) used during calibration.</summary>
     private const uint TimerMaxInitialCount = 0xFFFFFFFF;
     /// <summary>Number of initial timer ticks that are always logged.</summary>
@@ -279,6 +270,7 @@ public static class LocalApic
     /// <summary>
     /// Calibrates the LAPIC timer using the PIT as a reference.
     /// Must be called after Initialize() and before using timer functions.
+    /// Takes a default rate when the PIT does not count.
     /// </summary>
     public static void CalibrateTimer()
     {
@@ -290,54 +282,30 @@ public static class LocalApic
 
         Serial.Write("[LocalAPIC] Calibrating timer using PIT...\n");
 
-        // Set timer divide to 16
+        // One-shot and masked, from the highest count: it only has to run
         Write(LAPIC_TIMER_DIVIDE, TIMER_DIVIDE_BY_16);
-
-        // Configure PIT channel 0 for one-shot mode, ~10ms delay
-        // 10ms = 11932 ticks at 1193182 Hz
-        const ushort pitCount = 11932;
-
-        // PIT command: channel 0, lobyte/hibyte, one-shot mode, binary
-        Native.IO.Write8(PIT_COMMAND, PIT_CMD_CHANNEL0_ONESHOT);
-        Native.IO.Write8(PIT_CHANNEL0_DATA, (byte)(pitCount & LowByteMask));
-        Native.IO.Write8(PIT_CHANNEL0_DATA, (byte)(pitCount >> ByteShift));
-
-        // Set LAPIC timer to max initial count (one-shot, masked)
         Write(LAPIC_TIMER_LVT, LVT_MASKED);
         Write(LAPIC_TIMER_INIT, TimerMaxInitialCount);
 
-        // Wait for PIT to count down by polling
-        // Read back current count until it wraps or reaches near zero
-        ushort lastCount = pitCount;
-        while (true)
-        {
-            // Latch count for channel 0
-            Native.IO.Write8(PIT_COMMAND, PIT_CMD_LATCH_CHANNEL0);
-            byte lo = Native.IO.Read8(PIT_CHANNEL0_DATA);
-            byte hi = Native.IO.Read8(PIT_CHANNEL0_DATA);
-            ushort currentCount = (ushort)(lo | (hi << ByteShift));
+        ulong frequency = PitCalibration.MeasureFrequency(ReadElapsedTimerTicks);
 
-            // PIT counts down, check if we've passed our target
-            if (currentCount > lastCount || currentCount == 0)
-            {
-                break;
-            }
-
-            lastCount = currentCount;
-        }
-
-        // Read how many LAPIC ticks elapsed
-        uint lapicTicksElapsed = TimerMaxInitialCount - Read(LAPIC_TIMER_CURRENT);
-
-        // Stop the timer
         Write(LAPIC_TIMER_INIT, 0);
 
-        // Calculate ticks per ms (we waited ~10ms)
-        // Account for divide by 16
-        s_ticksPerMs = lapicTicksElapsed / CalibrationDurationMs;
+        if (frequency == 0)
+        {
+            Serial.Write("[LocalAPIC] WARNING: the PIT does not count; using default timer rate\n");
+            frequency = DefaultTimerFrequency;
+        }
 
+        s_ticksPerMs = (uint)(frequency / MillisecondsPerSecond);
         s_timerCalibrated = true;
         Serial.Write("[LocalAPIC] Timer calibrated: ", s_ticksPerMs, " ticks/ms\n");
+    }
+
+    /// <summary>What the timer, which counts down, has counted since <see cref="CalibrateTimer"/> started it.</summary>
+    private static ulong ReadElapsedTimerTicks()
+    {
+        return TimerMaxInitialCount - Read(LAPIC_TIMER_CURRENT);
     }
 
     /// <summary>

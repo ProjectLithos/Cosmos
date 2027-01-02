@@ -23,13 +23,14 @@ public class Kernel : Sys.Kernel
         Log.WriteString("[Timer Tests] Starting test suite\n");
 
 #if ARCH_X64
-        // x64: Stopwatch (2) + PIT (3) + TimerManager (8) + LAPIC (3) + DateTime (4) + AlarmManager (3) + BCL Timer (4) = 27
-        TR.Start("Timer Tests", expectedTests: 27);
+        // x64: Stopwatch (2) + PIT (4) + TimerManager (8) + LAPIC (3) + DateTime (4) + AlarmManager (3) + BCL Timer (4) = 28
+        TR.Start("Timer Tests", expectedTests: 28);
 
         // PIT Tests (using Stopwatch for verification)
         TR.Run("PIT_Initialized", TestPITInitialized);
         TR.Run("PIT_Wait_100ms", TestPITWait100ms);
         TR.Run("PIT_Wait_Proportional", TestPITWaitProportional);
+        TR.Run("PIT_Calibration_CpuHeld", TestPITCalibrationCpuHeld);
 
         // LAPIC Timer Tests
         TR.Run("LAPIC_Initialized", TestLAPICInitialized);
@@ -575,6 +576,52 @@ public class Kernel : Sys.Kernel
 
         bool proportional = ratio100 >= 150 && ratio100 <= 250;
         Assert.True(proportional, "PIT: 200ms should take ~2x ticks of 100ms");
+    }
+
+    /// <summary>Longer than the 55 ms the PIT takes to wrap.</summary>
+    private const int CalibrationHoldMs = 60;
+
+    private static void TestPITCalibrationCpuHeld()
+    {
+        // The measure the clocks are calibrated with at boot, on the TSC. The CPU is held twice
+        // during it, as a hypervisor that runs another guest does: once before the TSC is read
+        // and once after, which is before the PIT is.
+        int reads = 0;
+        ulong measured = PitCalibration.MeasureFrequency(() =>
+        {
+            reads++;
+            if (reads == 100)
+            {
+                HoldCpu();
+            }
+
+            ulong timestamp = (ulong)Stopwatch.GetTimestamp();
+            if (reads == 200)
+            {
+                HoldCpu();
+            }
+
+            return timestamp;
+        });
+
+        long percent = (long)measured * 100 / Stopwatch.Frequency;
+
+        Log.WriteString("[Timer Tests] TSC measured with the CPU held: ");
+        Log.WriteNumber(measured);
+        Log.WriteString(" Hz, at boot: ");
+        Log.WriteNumber((ulong)Stopwatch.Frequency);
+        Log.WriteString(" Hz\n");
+
+        Assert.True(reads >= 200, "PIT: the CPU was held twice during the measure");
+        Assert.True(percent >= 95 && percent <= 105, "PIT: a held CPU does not change the rate measured, got " + percent + "% of the boot's");
+    }
+
+    private static void HoldCpu()
+    {
+        long end = Stopwatch.GetTimestamp() + (Stopwatch.Frequency * CalibrationHoldMs / 1000);
+        while (Stopwatch.GetTimestamp() < end)
+        {
+        }
     }
 
     // ==================== LAPIC Timer Tests ====================
