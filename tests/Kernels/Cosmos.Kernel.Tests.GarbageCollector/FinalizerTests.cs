@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using Cosmos.Kernel.Core.CPU;
 using Cosmos.Kernel.Core.Memory.Heap;
+using Cosmos.Kernel.System.Diagnostics;
 using Cosmos.Kernel.System.Timers;
 using Cosmos.TestRunner.Framework;
 using CoreGC = Cosmos.Kernel.Core.Memory.GarbageCollector.GarbageCollector;
@@ -889,6 +890,7 @@ internal static class FinalizerTests
         s_workerFinalized = 0;
         s_workerDone = 0;
 
+        int threadsBefore = SchedulerDiagnostics.ThreadCount;
         Thread worker1 = new Thread(RegistrationWorker);
         Thread worker2 = new Thread(RegistrationWorker);
         worker1.Start();
@@ -902,6 +904,16 @@ internal static class FinalizerTests
         }
 
         Assert.Equal(2, s_workerDone, "Finalizer: both registration workers must finish");
+
+        // A worker that has counted itself done is still exiting. Once the scheduler lets go of
+        // it, its Thread dies in the next collection with the finalizable objects it owns: left
+        // to itself, that can be in the middle of the next test, which counts such objects.
+        for (int i = 0; i < 400 && SchedulerDiagnostics.ThreadCount > threadsBefore; i++)
+        {
+            TimerManager.Wait(5);
+        }
+
+        Assert.True(SchedulerDiagnostics.ThreadCount <= threadsBefore, "Finalizer: both registration workers must exit");
 
         Collect(3);
 
