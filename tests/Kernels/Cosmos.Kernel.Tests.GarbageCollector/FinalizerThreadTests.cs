@@ -1,6 +1,7 @@
 // This code is licensed under the BSD 3-Clause license (see LICENSE for details)
 
 using System;
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using Cosmos.Kernel.Core.CPU;
@@ -30,10 +31,21 @@ internal static class FinalizerThreadTests
     /// </summary>
     public const int TestCount = 14;
 
+    /// <summary>
+    /// How long a pass nobody releases is held: less than the 10 seconds of silence after which
+    /// the test engine gives up on a kernel.
+    /// </summary>
+    private const int HoldTimeoutSeconds = 5;
+
     private static uint s_finalizerThreadId;
     private static int s_workerAllocated;
     private static int s_workerFinalized;
     private static int s_workerDone;
+
+    /// <summary>
+    /// The timestamp until which a <see cref="HeldProbe"/> holds its pass, 0 once released.
+    /// </summary>
+    private static long s_heldUntil;
 
     public static void RunAll()
     {
@@ -80,7 +92,7 @@ internal static class FinalizerThreadTests
     /// <summary>
     /// Sleeps before it counts: a wait that does not wait for the pass returns while it sleeps.
     /// </summary>
-    private sealed class SlowProbe : ThreadProbe
+    private class SlowProbe : ThreadProbe
     {
         public SlowProbe(uint[] counter) : base(counter)
         {
@@ -89,6 +101,25 @@ internal static class FinalizerThreadTests
         ~SlowProbe()
         {
             TimerManager.Wait(5);
+        }
+    }
+
+    /// <summary>
+    /// The first one counts like a <see cref="SlowProbe"/>, the next ones hold the pass until the
+    /// test releases it: the pass is still running then, however late the test gets the CPU.
+    /// </summary>
+    private sealed class HeldProbe : SlowProbe
+    {
+        public HeldProbe(uint[] counter) : base(counter)
+        {
+        }
+
+        ~HeldProbe()
+        {
+            while (Counter[0] > 0 && Stopwatch.GetTimestamp() < Volatile.Read(ref s_heldUntil))
+            {
+                TimerManager.Wait(5);
+            }
         }
     }
 
@@ -202,6 +233,19 @@ internal static class FinalizerThreadTests
         for (int i = 0; i < count; i++)
         {
             object probe = new SlowProbe(counter);
+            if (probe is null)
+            {
+                break;
+            }
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void CreateHeldProbes(uint[] counter, int count)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            object probe = new HeldProbe(counter);
             if (probe is null)
             {
                 break;
@@ -455,16 +499,15 @@ internal static class FinalizerThreadTests
         // current pass first, and the queue is the thread's until it has exited.
         const int count = 10;
         uint[] counter = new uint[2];
-        CreateSlowProbes(counter, count);
+        Volatile.Write(ref s_heldUntil, Stopwatch.GetTimestamp() + (Stopwatch.Frequency * HoldTimeoutSeconds));
+        CreateHeldProbes(counter, count);
         Collect(1);
 
-        // The pass is running once its first finalizer has counted: nine more sleeps follow
+        // The pass is running once its first finalizer has counted, and the second one holds it
         for (int i = 0; i < 200 && counter[0] == 0; i++)
         {
             TimerManager.Wait(1);
         }
-
-        uint ranBefore = counter[0];
 
         s_workerDone = 0;
         Thread stopper = new Thread(Stopper);
@@ -475,6 +518,10 @@ internal static class FinalizerThreadTests
         }
 
         Assert.False(CoreGC.ThreadedFinalizer, "FinalizerThread: the stop began while the pass was running");
+        uint ranBefore = counter[0];
+
+        // Released only now, so that the wait begins with the other finalizers still to run
+        Volatile.Write(ref s_heldUntil, 0);
         GC.WaitForPendingFinalizers();
         uint ranAfterWait = counter[0];
 
@@ -485,7 +532,7 @@ internal static class FinalizerThreadTests
 
         Assert.Equal(1, s_workerDone, "FinalizerThread: the stopper returned");
         Assert.True(ranBefore >= 1 && ranBefore < count,
-            "FinalizerThread: the pass was running when the stop began, " + ranBefore + " of " + count + " done");
+            "FinalizerThread: the pass was still running when the wait began, " + ranBefore + " of " + count + " done");
         // The conservative scan may falsely retain one or two of them.
         Assert.True(ranAfterWait >= count - 2,
             "FinalizerThread: GC.WaitForPendingFinalizers during a stop waits for the pass to end, got " + ranAfterWait + " of " + count);
