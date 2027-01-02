@@ -1,5 +1,5 @@
 ---
-source_hash: 010ef904d581a69eb318e37e6e84ca987c0b243a
+source_hash: 91145176bd3945dc1edf10ac4921531d3c0b6af0
 ---
 <a id="testing"></a>
 
@@ -565,7 +565,7 @@ tests/
         └── Bootloader/limine.conf
 ```
 
-`tests/Cosmos.Kernel.Tests.System/` 存放 `Cosmos.Kernel.System` 的主机端测试。它以项目引用的方式引用该库，并持有该库授予的 `InternalsVisibleTo` 授权，其文件夹结构与库的结构对应（`Network/`、`Network/Protocols/`、`Input/`、`FileSystem/Ext2/`）。较低层中不需要硬件的逻辑也在这里测试，例如 `DriverKit/` 下 `Cosmos.Kernel.HAL` 的 PCI 中断线路由与共享。
+`tests/Cosmos.Kernel.Tests.System/` 存放 `Cosmos.Kernel.System` 的主机端测试。它以项目引用的方式引用该库，并持有该库授予的 `InternalsVisibleTo` 授权，其文件夹结构与库的结构对应（`Network/`、`Network/Protocols/`、`Input/`、`FileSystem/Ext2/`）。较低层中不需要硬件的逻辑也在这里测试，例如 `DriverKit/` 下 `Cosmos.Kernel.HAL` 的 PCI 中断线路由与共享，以及 `Cpu/` 下 `Cosmos.Kernel.Core.X64` 在启动时校准时钟所用的测量。
 
 ---
 

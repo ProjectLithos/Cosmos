@@ -1,5 +1,5 @@
 ---
-source_hash: 5890e4f7f9d1dd12d90a2f8695e7ace00bfc816a
+source_hash: c074bbfd3962ae1ebf1a3e19bd01a77636ad2954
 ---
 <a id="overview"></a>
 
@@ -455,7 +455,7 @@ flowchart TD
 - 中断事件（`InterruptEvent_TwoWaiters_BothWake`）；
 - 在这一切之上的 BCL 接口：委托、`Task`、`async`/`await`、`ThreadPool`。
 
-[`Cosmos.Kernel.Tests.Timer`](https://github.com/CosmosOS/Cosmos/blob/gen3/tests/Kernels/Cosmos.Kernel.Tests.Timer/Kernel.cs) 在 x64 上运行 27 个测试，在 ARM64 上运行 21 个（`make test KERNEL=Timer`），覆盖两层延迟工作（`TimerManager_Schedule_*`、`AlarmSystem_*`）、构建在它们之上的 BCL `System.Threading.Timer`、`Stopwatch`、`DateTime`，以及各架构的定时器硬件（x64 上的 PIT 和 LAPIC）。
+[`Cosmos.Kernel.Tests.Timer`](https://github.com/CosmosOS/Cosmos/blob/gen3/tests/Kernels/Cosmos.Kernel.Tests.Timer/Kernel.cs) 在 x64 上运行 28 个测试，在 ARM64 上运行 21 个（`make test KERNEL=Timer`），覆盖两层延迟工作（`TimerManager_Schedule_*`、`AlarmSystem_*`）、构建在它们之上的 BCL `System.Threading.Timer`、`Stopwatch`、`DateTime`，以及各架构的定时器硬件（x64 上的 PIT 和 LAPIC）。
 
 ---
 

@@ -23,5 +23,9 @@
          internal because IInterruptController is (Core.ARM64 already grants
          its HAL counterpart for the same reason). -->
     <InternalsVisibleTo Include="Cosmos.Kernel.HAL.X64" />
+    <!-- PitCalibration, run over simulated counters in the host process, and over
+         the machine's own PIT with the CPU held during the measure. -->
+    <InternalsVisibleTo Include="Cosmos.Kernel.Tests.System" />
+    <InternalsVisibleTo Include="Cosmos.Kernel.Tests.Timer" />
   </ItemGroup>
 </Project>

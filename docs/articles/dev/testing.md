@@ -500,7 +500,7 @@ tests/
         └── Bootloader/limine.conf
 ```
 
-`tests/Cosmos.Kernel.Tests.System/` holds the host-side tests of `Cosmos.Kernel.System`. It takes a project reference on the library and an `InternalsVisibleTo` grant from it, and its folders mirror the library's (`Network/`, `Network/Protocols/`, `Input/`, `FileSystem/Ext2/`). Logic of the lower layers that needs no hardware is tested there too, such as the routing and sharing of PCI lines of `Cosmos.Kernel.HAL`, under `DriverKit/`.
+`tests/Cosmos.Kernel.Tests.System/` holds the host-side tests of `Cosmos.Kernel.System`. It takes a project reference on the library and an `InternalsVisibleTo` grant from it, and its folders mirror the library's (`Network/`, `Network/Protocols/`, `Input/`, `FileSystem/Ext2/`). Logic of the lower layers that needs no hardware is tested there too, such as the routing and sharing of PCI lines of `Cosmos.Kernel.HAL`, under `DriverKit/`, and the measure `Cosmos.Kernel.Core.X64` calibrates its clocks with at boot, under `Cpu/`.
 
 ---
 

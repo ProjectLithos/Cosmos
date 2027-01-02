@@ -1,5 +1,5 @@
 ---
-source_hash: 5890e4f7f9d1dd12d90a2f8695e7ace00bfc816a
+source_hash: c074bbfd3962ae1ebf1a3e19bd01a77636ad2954
 ---
 <a id="overview"></a>
 
@@ -453,7 +453,7 @@ Deux suites de tests de noyau couvrent cet article. [`Cosmos.Kernel.Tests.Thread
 - les événements d'interruption (`InterruptEvent_TwoWaiters_BothWake`),
 - la surface de la BCL au-dessus de tout cela : délégués, `Task`, `async`/`await`, `ThreadPool`.
 
-[`Cosmos.Kernel.Tests.Timer`](https://github.com/CosmosOS/Cosmos/blob/gen3/tests/Kernels/Cosmos.Kernel.Tests.Timer/Kernel.cs) exécute 27 tests sur x64 et 21 sur ARM64 (`make test KERNEL=Timer`), et couvre les deux niveaux de travail différé (`TimerManager_Schedule_*`, `AlarmSystem_*`), le `System.Threading.Timer` de la BCL bâti au-dessus, `Stopwatch`, `DateTime`, et le matériel de minuterie propre à chaque architecture (PIT et LAPIC sur x64).
+[`Cosmos.Kernel.Tests.Timer`](https://github.com/CosmosOS/Cosmos/blob/gen3/tests/Kernels/Cosmos.Kernel.Tests.Timer/Kernel.cs) exécute 28 tests sur x64 et 21 sur ARM64 (`make test KERNEL=Timer`), et couvre les deux niveaux de travail différé (`TimerManager_Schedule_*`, `AlarmSystem_*`), le `System.Threading.Timer` de la BCL bâti au-dessus, `Stopwatch`, `DateTime`, et le matériel de minuterie propre à chaque architecture (PIT et LAPIC sur x64).
 
 ---
 
